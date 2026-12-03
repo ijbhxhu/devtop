@@ -1,0 +1,47 @@
+# devtop
+
+**devtop** is a fault-tolerant, zero-daemon, AI-native system cockpit written in Rust for Linux and NVIDIA Jetson software engineers.
+
+Built as a modern, crash-proof alternative to `jtop`, `devtop` brings together hardware health, storage space, local LLM runtimes (Ollama), and AI coding assistant usage (Claude Code, Codex/ChatGPT, Grok) in a single lightweight binary.
+
+## Key Features
+
+- **Crash-Proof by Design**: Reads Linux `/sys` and `/proc` directly with strict fault isolation—short-lived CI/Docker/Node PIDs (`ENOENT`/`ESRCH`) and power-gated thermal zones never crash the monitor.
+- **NVIDIA Jetson + General GPU Support**: First-class support for Jetson AGX Orin (`tegra-sysfs` GPU load/freq, unified memory, `thermal_zone*`, INA3221 power rails, `pwmfan`/`pwm_tach`) without requiring `sudo`, plus automatic `nvidia-smi` fallback for discrete GPUs.
+- **Engineer-Focused Storage & Processes**: Mounted filesystem usage, inode usage, live block I/O (MB/s), and semantic developer workload grouping (`Ollama / Local LLM`, `Docker / Containers`, `CI / Azure Agent`, `Node / AI CLI`, `Databases / Cache`, `Python / ML`).
+- **Local AI Visibility (Ollama)**: Live `/api/ps` and `/api/tags` polling showing loaded models, VRAM footprint, and context length alongside unified memory.
+- **AI Coding Usage Tracking**:
+  - **Claude Code**: Zero-auth local incremental scan of `~/.claude/projects/**/*.jsonl` (5h / 24h / 30d tokens & estimated cost).
+  - **Codex / ChatGPT CLI**: Zero-auth local scan of `~/.codex/sessions/**/*.jsonl` (follows symlinks).
+  - **Grok (xAI)**: Auto-detects `~/.grok/logs/unified.jsonl` and optionally queries xAI Management API prepaid balance when `XAI_MANAGEMENT_KEY` and `XAI_TEAM_ID` are set.
+- **Multiple Output Modes**: Interactive TUI (default), `--json` snapshot (for scripting or future Web UI), and `--statusline` (for `tmux` / `zsh`).
+
+## Build & Run
+
+```bash
+cargo build --release
+./target/release/devtop
+```
+
+### CLI Options
+
+```bash
+devtop                 # Launch interactive TUI
+devtop --json          # Print full telemetry snapshot as JSON
+devtop --statusline    # Print compact one-line status for tmux/zsh
+devtop --interval 500  # Custom refresh interval (ms)
+devtop --no-ai         # Skip AI coding usage scanning
+```
+
+### Keybindings
+
+- `1`–`4` or `Tab` / `h` / `l`: Switch tabs (`Overview`, `Procs`, `Disk/Thermal`, `AI/LLM`)
+- `j` / `k` or `↑` / `↓`: Scroll process list
+- `g`: Toggle Grouped Workloads vs Raw PIDs
+- `p` or `Space`: Pause / Resume updates
+- `r`: Force refresh Ollama & AI usage
+- `q` / `Esc` / `Ctrl+C`: Quit
+
+## License
+
+Apache-2.0 — see [LICENSE](LICENSE).
