@@ -42,7 +42,7 @@ fn main() {
     if cli.json || cli.statusline {
         // Brief pause so CPU and disk I/O deltas have a real interval
         thread::sleep(Duration::from_millis(250));
-        let snap = engine.sample();
+        let snap = engine.sample_sync();
         if cli.json {
             match serde_json::to_string_pretty(&snap) {
                 Ok(s) => println!("{s}"),

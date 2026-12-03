@@ -1,4 +1,5 @@
 pub mod render;
+pub mod theme;
 
 use crate::collectors::TelemetryEngine;
 use crate::model::Snapshot;
@@ -12,6 +13,7 @@ use ratatui::Terminal;
 use std::collections::VecDeque;
 use std::io;
 use std::time::{Duration, Instant};
+use theme::ThemeKind;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tab {
@@ -43,9 +45,13 @@ impl Tab {
 
 pub struct AppState {
     pub tab: Tab,
+    pub theme: ThemeKind,
     pub grouped_procs: bool,
     pub paused: bool,
-    pub scroll: usize,
+    pub show_help: bool,
+    pub filter_mode: bool,
+    pub filter_text: String,
+    pub selected: usize,
     pub cpu_history: VecDeque<u64>,
     pub gpu_history: VecDeque<u64>,
     pub snapshot: Snapshot,
@@ -53,15 +59,19 @@ pub struct AppState {
 
 impl AppState {
     pub fn new(initial: Snapshot) -> Self {
-        let mut cpu_history = VecDeque::with_capacity(60);
-        let mut gpu_history = VecDeque::with_capacity(60);
+        let mut cpu_history = VecDeque::with_capacity(80);
+        let mut gpu_history = VecDeque::with_capacity(80);
         cpu_history.push_back(initial.cpu.total_pct.round() as u64);
         gpu_history.push_back(initial.gpu.utilization_pct.round() as u64);
         Self {
             tab: Tab::Overview,
+            theme: ThemeKind::TokyoNight,
             grouped_procs: true,
             paused: false,
-            scroll: 0,
+            show_help: false,
+            filter_mode: false,
+            filter_text: String::new(),
+            selected: 0,
             cpu_history,
             gpu_history,
             snapshot: initial,
@@ -69,10 +79,10 @@ impl AppState {
     }
 
     pub fn push_snapshot(&mut self, snap: Snapshot) {
-        if self.cpu_history.len() >= 60 {
+        if self.cpu_history.len() >= 80 {
             self.cpu_history.pop_front();
         }
-        if self.gpu_history.len() >= 60 {
+        if self.gpu_history.len() >= 80 {
             self.gpu_history.pop_front();
         }
         self.cpu_history.push_back(snap.cpu.total_pct.round() as u64);
@@ -97,6 +107,7 @@ pub fn run_tui(mut engine: TelemetryEngine, interval_ms: u64) -> io::Result<()> 
         prev_hook(info);
     }));
 
+    engine.start_background_worker();
     let initial = engine.sample();
     let mut app = AppState::new(initial);
     let tick_rate = Duration::from_millis(interval_ms.max(250));
@@ -113,37 +124,72 @@ pub fn run_tui(mut engine: TelemetryEngine, interval_ms: u64) -> io::Result<()> 
             if let Event::Key(key) = event::read()? {
                 let ctrl_c =
                     key.code == KeyCode::Char('c') && key.modifiers.contains(KeyModifiers::CONTROL);
-                if ctrl_c || matches!(key.code, KeyCode::Char('q') | KeyCode::Esc) {
+                if ctrl_c {
                     break Ok(());
                 }
+
+                // Filter typing mode
+                if app.filter_mode {
+                    match key.code {
+                        KeyCode::Esc | KeyCode::Enter => {
+                            app.filter_mode = false;
+                        }
+                        KeyCode::Backspace => {
+                            app.filter_text.pop();
+                            app.selected = 0;
+                        }
+                        KeyCode::Char(c) => {
+                            app.filter_text.push(c);
+                            app.selected = 0;
+                        }
+                        _ => {}
+                    }
+                    continue;
+                }
+
+                // Help popup dismissal
+                if app.show_help {
+                    if matches!(key.code, KeyCode::Char('?') | KeyCode::Esc | KeyCode::Char('q')) {
+                        app.show_help = false;
+                    }
+                    continue;
+                }
+
                 match key.code {
+                    KeyCode::Char('q') | KeyCode::Esc => break Ok(()),
+                    KeyCode::Char('?') => app.show_help = true,
+                    KeyCode::Char('t') => app.theme = app.theme.next(),
+                    KeyCode::Char('/') => {
+                        app.filter_mode = true;
+                        app.selected = 0;
+                    }
                     KeyCode::Char('1') => {
                         app.tab = Tab::Overview;
-                        app.scroll = 0;
+                        app.selected = 0;
                     }
                     KeyCode::Char('2') => {
                         app.tab = Tab::Processes;
-                        app.scroll = 0;
+                        app.selected = 0;
                     }
                     KeyCode::Char('3') => {
                         app.tab = Tab::StorageThermal;
-                        app.scroll = 0;
+                        app.selected = 0;
                     }
                     KeyCode::Char('4') => {
                         app.tab = Tab::AiLlm;
-                        app.scroll = 0;
+                        app.selected = 0;
                     }
                     KeyCode::Tab | KeyCode::Right | KeyCode::Char('l') => {
                         app.tab = app.tab.next();
-                        app.scroll = 0;
+                        app.selected = 0;
                     }
                     KeyCode::BackTab | KeyCode::Left | KeyCode::Char('h') => {
                         app.tab = app.tab.prev();
-                        app.scroll = 0;
+                        app.selected = 0;
                     }
                     KeyCode::Char('g') => {
                         app.grouped_procs = !app.grouped_procs;
-                        app.scroll = 0;
+                        app.selected = 0;
                     }
                     KeyCode::Char('p') | KeyCode::Char(' ') => {
                         app.paused = !app.paused;
@@ -155,10 +201,10 @@ pub fn run_tui(mut engine: TelemetryEngine, interval_ms: u64) -> io::Result<()> 
                         last_tick = Instant::now();
                     }
                     KeyCode::Down | KeyCode::Char('j') => {
-                        app.scroll = app.scroll.saturating_add(1);
+                        app.selected = app.selected.saturating_add(1);
                     }
                     KeyCode::Up | KeyCode::Char('k') => {
-                        app.scroll = app.scroll.saturating_sub(1);
+                        app.selected = app.selected.saturating_sub(1);
                     }
                     _ => {}
                 }
