@@ -120,7 +120,7 @@ fn draw_overview(f: &mut Frame, area: Rect, app: &AppState, pal: &Palette) {
         .direction(Direction::Vertical)
         .constraints([
             Constraint::Length(6),  // Top KPI strip: CPU+Cores | Dual-Layer Mem | Power/Thermal/Fan
-            Constraint::Length(12), // Mid 2-col: GPU+Storage | Ollama+AI Usage
+            Constraint::Length(13), // Mid 2-col: GPU+Storage | Ollama+AI Usage
             Constraint::Min(7),     // Bottom Dev Processes
         ])
         .split(area);
@@ -145,14 +145,14 @@ fn draw_overview(f: &mut Frame, area: Rect, app: &AppState, pal: &Palette) {
 
     let left_stack = Layout::default()
         .direction(Direction::Vertical)
-        .constraints([Constraint::Length(6), Constraint::Min(5)])
+        .constraints([Constraint::Length(7), Constraint::Min(5)])
         .split(mid_cols[0]);
     draw_gpu_card(f, left_stack[0], app, pal);
     draw_disk_card(f, left_stack[1], app, pal);
 
     let right_stack = Layout::default()
         .direction(Direction::Vertical)
-        .constraints([Constraint::Length(6), Constraint::Min(5)])
+        .constraints([Constraint::Length(7), Constraint::Min(5)])
         .split(mid_cols[1]);
     draw_ollama_card(f, right_stack[0], app, pal);
     draw_ai_usage_card(f, right_stack[1], app, pal);
@@ -338,30 +338,68 @@ fn draw_gpu_card(f: &mut Frame, area: Rect, app: &AppState, pal: &Palette) {
         .temp_c
         .map(|t| format!("{t:.1}°C"))
         .unwrap_or_else(|| "-".into());
+    let pwr_str = gpu
+        .power_w
+        .map(|w| format!("{w:.1}W"))
+        .unwrap_or_else(|| "-".into());
+    let mode_str = gpu
+        .power_mode
+        .as_deref()
+        .unwrap_or("-");
+    let gov_str = gpu
+        .governor
+        .as_deref()
+        .unwrap_or(&gpu.backend);
 
     let block = card(
-        format!(" GPU · {} [{}] ", gpu.name, gpu.backend),
-        if gpu.available { color } else { pal.border },
+        format!(" GPU · {} [{}] ", gpu.name, mode_str),
+        if gpu.available { pal.accent } else { pal.border },
     );
     let inner = block.inner(area);
     f.render_widget(block, area);
 
     let split = Layout::default()
         .direction(Direction::Vertical)
-        .constraints([Constraint::Length(1), Constraint::Min(2)])
+        .constraints([Constraint::Length(3), Constraint::Min(1)])
         .split(inner);
 
-    let info = Line::from(vec![
-        Span::styled(
-            format!(" Util {:>5.1}% ", gpu.utilization_pct),
-            Style::default().fg(color).add_modifier(Modifier::BOLD),
-        ),
-        Span::styled("│ ", Style::default().fg(pal.border)),
-        Span::styled(freq_str, Style::default().fg(pal.accent)),
-        Span::styled(" │ ", Style::default().fg(pal.border)),
-        Span::styled(temp_str, Style::default().fg(pal.text)),
-    ]);
-    f.render_widget(Paragraph::new(info), split[0]);
+    let vram_used = gpu.vram_used_bytes.unwrap_or(0);
+    let vram_total = gpu.vram_total_bytes.unwrap_or(0);
+    let vram_pct = if vram_total > 0 {
+        (vram_used as f64) / (vram_total as f64) * 100.0
+    } else {
+        0.0
+    };
+
+    let lines = vec![
+        Line::from(vec![
+            Span::styled(" Load ", Style::default().fg(pal.muted)),
+            Span::styled(mini_bar(gpu.utilization_pct, 10), Style::default().fg(color)),
+            Span::styled(
+                format!(" {:>5.1}% ", gpu.utilization_pct),
+                Style::default().fg(color).add_modifier(Modifier::BOLD),
+            ),
+            Span::styled("│ ", Style::default().fg(pal.border)),
+            Span::styled(freq_str, Style::default().fg(pal.accent)),
+        ]),
+        Line::from(vec![
+            Span::styled(" VRAM ", Style::default().fg(pal.muted)),
+            Span::styled(mini_bar(vram_pct, 10), Style::default().fg(pal.vram)),
+            Span::styled(
+                format!(" {}/{} ", fmt_bytes(vram_used), fmt_bytes(vram_total)),
+                Style::default().fg(pal.vram).add_modifier(Modifier::BOLD),
+            ),
+        ]),
+        Line::from(vec![
+            Span::styled(" Temp ", Style::default().fg(pal.muted)),
+            Span::styled(temp_str, Style::default().fg(pal.text)),
+            Span::styled(" │ Pwr ", Style::default().fg(pal.muted)),
+            Span::styled(pwr_str, Style::default().fg(pal.warn)),
+            Span::styled(" │ Gov ", Style::default().fg(pal.muted)),
+            Span::styled(gov_str, Style::default().fg(pal.muted)),
+        ]),
+    ];
+    f.render_widget(Paragraph::new(lines), split[0]);
 
     let data: Vec<u64> = app.gpu_history.iter().copied().collect();
     let spark = Sparkline::default()

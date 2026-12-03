@@ -9,6 +9,7 @@ pub struct HardwareCollector {
     ina3221_dirs: Vec<PathBuf>,
     pwmfan_dir: Option<PathBuf>,
     pwm_tach_dir: Option<PathBuf>,
+    power_mode: Option<String>,
     has_nvidia_smi: bool,
 }
 
@@ -17,6 +18,11 @@ impl HardwareCollector {
         let tegra_gpu_load = find_tegra_gpu_load();
         let tegra_devfreq_dir = find_tegra_devfreq();
         let (ina3221_dirs, pwmfan_dir, pwm_tach_dir) = scan_hwmon_devices();
+        let power_mode = if tegra_gpu_load.is_some() {
+            query_nvpmodel()
+        } else {
+            None
+        };
         let has_nvidia_smi = tegra_gpu_load.is_none()
             && Command::new("nvidia-smi")
                 .arg("--version")
@@ -30,42 +36,63 @@ impl HardwareCollector {
             ina3221_dirs,
             pwmfan_dir,
             pwm_tach_dir,
+            power_mode,
             has_nvidia_smi,
         }
     }
 
-    pub fn collect_gpu(&self, thermals: &[ThermalSensor], mem_total_bytes: u64) -> GpuInfo {
+    pub fn collect_gpu(
+        &self,
+        thermals: &[ThermalSensor],
+        power: &PowerInfo,
+        mem_total_bytes: u64,
+    ) -> GpuInfo {
         if let Some(load_path) = &self.tegra_gpu_load {
             let util = read_u64(load_path)
                 .map(|v| (v as f64) / 10.0)
                 .unwrap_or(0.0)
                 .clamp(0.0, 100.0);
 
-            let (cur_freq_mhz, max_freq_mhz) = self
+            let (cur_freq_mhz, min_freq_mhz, max_freq_mhz, governor) = self
                 .tegra_devfreq_dir
                 .as_ref()
                 .map(|dir| {
                     let cur = read_u64(&dir.join("cur_freq")).map(|hz| hz / 1_000_000);
+                    let min = read_u64(&dir.join("min_freq")).map(|hz| hz / 1_000_000);
                     let max = read_u64(&dir.join("max_freq")).map(|hz| hz / 1_000_000);
-                    (cur, max)
+                    let gov = fs::read_to_string(dir.join("governor"))
+                        .ok()
+                        .map(|s| s.trim().to_string())
+                        .filter(|s| !s.is_empty());
+                    (cur, min, max, gov)
                 })
-                .unwrap_or((None, None));
+                .unwrap_or((None, None, None, None));
 
             let gpu_temp = thermals
                 .iter()
                 .find(|t| t.name.to_lowercase().contains("gpu"))
                 .map(|t| t.temp_c);
 
+            let gpu_power_w = power
+                .rails
+                .iter()
+                .find(|r| r.name.to_uppercase().contains("GPU"))
+                .map(|r| r.power_mw / 1000.0);
+
             return GpuInfo {
                 available: true,
-                name: "NVIDIA Jetson iGPU".to_string(),
+                name: "Jetson Orin iGPU".to_string(),
                 backend: "tegra-sysfs".to_string(),
                 utilization_pct: util,
                 cur_freq_mhz,
+                min_freq_mhz,
                 max_freq_mhz,
                 vram_used_bytes: None,
                 vram_total_bytes: Some(mem_total_bytes),
                 temp_c: gpu_temp,
+                power_w: gpu_power_w,
+                governor,
+                power_mode: self.power_mode.clone(),
                 unified_memory: true,
             };
         }
@@ -276,12 +303,32 @@ fn query_nvidia_smi() -> Option<GpuInfo> {
         backend: "nvidia-smi".to_string(),
         utilization_pct: util.clamp(0.0, 100.0),
         cur_freq_mhz: cur_mhz,
+        min_freq_mhz: None,
         max_freq_mhz: max_mhz,
         vram_used_bytes: mem_used,
         vram_total_bytes: mem_total,
         temp_c: temp,
+        power_w: None,
+        governor: None,
+        power_mode: None,
         unified_memory: false,
     })
+}
+
+fn query_nvpmodel() -> Option<String> {
+    let out = Command::new("nvpmodel").arg("-q").output().ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    for line in String::from_utf8_lossy(&out.stdout).lines() {
+        if let Some(rest) = line.strip_prefix("NV Power Mode:") {
+            let mode = rest.trim();
+            if !mode.is_empty() {
+                return Some(mode.to_string());
+            }
+        }
+    }
+    None
 }
 
 fn read_u64(path: &Path) -> Option<u64> {

@@ -134,8 +134,8 @@ impl TelemetryEngine {
         let cpu = self.cpu_mem.collect_cpu();
         let memory = self.cpu_mem.collect_memory();
         let thermals = self.hw.collect_thermals();
-        let gpu = self.hw.collect_gpu(&thermals, memory.total_bytes);
         let power = self.hw.collect_power();
+        let mut gpu = self.hw.collect_gpu(&thermals, &power, memory.total_bytes);
         let fan = self.hw.collect_fan();
         let disks = self.disk.collect_mounts();
         let disk_io = self.disk.collect_io();
@@ -146,6 +146,10 @@ impl TelemetryEngine {
             .lock()
             .map(|g| (g.ollama.clone(), g.ai_usage.clone()))
             .unwrap_or_default();
+
+        if gpu.unified_memory && gpu.vram_used_bytes.is_none() && ollama.total_vram_bytes > 0 {
+            gpu.vram_used_bytes = Some(ollama.total_vram_bytes);
+        }
 
         Snapshot {
             timestamp: Local::now().format("%Y-%m-%d %H:%M:%S").to_string(),

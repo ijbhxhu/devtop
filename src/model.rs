@@ -52,10 +52,14 @@ pub struct GpuInfo {
     pub backend: String, // "tegra-sysfs", "nvidia-smi", "none"
     pub utilization_pct: f64,
     pub cur_freq_mhz: Option<u64>,
+    pub min_freq_mhz: Option<u64>,
     pub max_freq_mhz: Option<u64>,
     pub vram_used_bytes: Option<u64>,
     pub vram_total_bytes: Option<u64>,
     pub temp_c: Option<f64>,
+    pub power_w: Option<f64>,
+    pub governor: Option<String>,
+    pub power_mode: Option<String>,
     pub unified_memory: bool,
 }
 
