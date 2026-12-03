@@ -120,8 +120,8 @@ fn draw_overview(f: &mut Frame, area: Rect, app: &AppState, pal: &Palette) {
         .direction(Direction::Vertical)
         .constraints([
             Constraint::Length(6),  // Top KPI strip: CPU+Cores | Dual-Layer Mem | Power/Thermal/Fan
-            Constraint::Length(13), // Mid 2-col: GPU+Storage | Ollama+AI Usage
-            Constraint::Min(7),     // Bottom Dev Processes
+            Constraint::Length(17), // Mid 2-col: Large GPU + Storage | Ollama + AI Usage
+            Constraint::Min(6),     // Bottom Dev Processes
         ])
         .split(area);
 
@@ -140,19 +140,19 @@ fn draw_overview(f: &mut Frame, area: Rect, app: &AppState, pal: &Palette) {
 
     let mid_cols = Layout::default()
         .direction(Direction::Horizontal)
-        .constraints([Constraint::Percentage(50), Constraint::Percentage(50)])
+        .constraints([Constraint::Percentage(52), Constraint::Percentage(48)])
         .split(rows[1]);
 
     let left_stack = Layout::default()
         .direction(Direction::Vertical)
-        .constraints([Constraint::Length(7), Constraint::Min(5)])
+        .constraints([Constraint::Length(11), Constraint::Min(6)])
         .split(mid_cols[0]);
     draw_gpu_card(f, left_stack[0], app, pal);
     draw_disk_card(f, left_stack[1], app, pal);
 
     let right_stack = Layout::default()
         .direction(Direction::Vertical)
-        .constraints([Constraint::Length(7), Constraint::Min(5)])
+        .constraints([Constraint::Length(9), Constraint::Min(7)])
         .split(mid_cols[1]);
     draw_ollama_card(f, right_stack[0], app, pal);
     draw_ai_usage_card(f, right_stack[1], app, pal);
@@ -360,7 +360,7 @@ fn draw_gpu_card(f: &mut Frame, area: Rect, app: &AppState, pal: &Palette) {
 
     let split = Layout::default()
         .direction(Direction::Vertical)
-        .constraints([Constraint::Length(3), Constraint::Min(1)])
+        .constraints([Constraint::Length(4), Constraint::Min(4)])
         .split(inner);
 
     let vram_used = gpu.vram_used_bytes.unwrap_or(0);
@@ -373,8 +373,8 @@ fn draw_gpu_card(f: &mut Frame, area: Rect, app: &AppState, pal: &Palette) {
 
     let lines = vec![
         Line::from(vec![
-            Span::styled(" Load ", Style::default().fg(pal.muted)),
-            Span::styled(mini_bar(gpu.utilization_pct, 10), Style::default().fg(color)),
+            Span::styled(" Load  ", Style::default().fg(pal.muted)),
+            Span::styled(mini_bar(gpu.utilization_pct, 18), Style::default().fg(color)),
             Span::styled(
                 format!(" {:>5.1}% ", gpu.utilization_pct),
                 Style::default().fg(color).add_modifier(Modifier::BOLD),
@@ -383,21 +383,29 @@ fn draw_gpu_card(f: &mut Frame, area: Rect, app: &AppState, pal: &Palette) {
             Span::styled(freq_str, Style::default().fg(pal.accent)),
         ]),
         Line::from(vec![
-            Span::styled(" VRAM ", Style::default().fg(pal.muted)),
-            Span::styled(mini_bar(vram_pct, 10), Style::default().fg(pal.vram)),
+            Span::styled(" VRAM  ", Style::default().fg(pal.muted)),
+            Span::styled(mini_bar(vram_pct, 18), Style::default().fg(pal.vram)),
             Span::styled(
-                format!(" {}/{} ", fmt_bytes(vram_used), fmt_bytes(vram_total)),
+                format!(" {:>5.1}% ", vram_pct),
                 Style::default().fg(pal.vram).add_modifier(Modifier::BOLD),
+            ),
+            Span::styled(
+                format!("({}/{})", fmt_bytes(vram_used), fmt_bytes(vram_total)),
+                Style::default().fg(pal.muted),
             ),
         ]),
         Line::from(vec![
-            Span::styled(" Temp ", Style::default().fg(pal.muted)),
+            Span::styled(" Temp  ", Style::default().fg(pal.muted)),
             Span::styled(temp_str, Style::default().fg(pal.text)),
-            Span::styled(" │ Pwr ", Style::default().fg(pal.muted)),
-            Span::styled(pwr_str, Style::default().fg(pal.warn)),
-            Span::styled(" │ Gov ", Style::default().fg(pal.muted)),
+            Span::styled("  │  Power ", Style::default().fg(pal.muted)),
+            Span::styled(pwr_str, Style::default().fg(pal.warn).add_modifier(Modifier::BOLD)),
+            Span::styled("  │  Gov ", Style::default().fg(pal.muted)),
             Span::styled(gov_str, Style::default().fg(pal.muted)),
         ]),
+        Line::from(Span::styled(
+            " ── GPU Utilization History ──────────────────────",
+            Style::default().fg(pal.border),
+        )),
     ];
     f.render_widget(Paragraph::new(lines), split[0]);
 
