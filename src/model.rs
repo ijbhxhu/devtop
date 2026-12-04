@@ -17,6 +17,7 @@ pub struct Snapshot {
     pub bloat_entries: Vec<BloatEntry>,
     pub bloat_scanning: bool,
     pub oom_kills: u64,
+    pub docker_containers: Vec<DockerContainer>,
     pub processes: Vec<ProcessInfo>,
     pub process_groups: Vec<ProcessGroup>,
     pub ollama: OllamaInfo,
@@ -136,6 +137,17 @@ pub struct BloatEntry {
     pub label: String,
     pub path: String,
     pub size_bytes: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct DockerContainer {
+    pub id: String,
+    pub name: String,
+    pub image: String,
+    pub status: String,
+    pub cpu_pct: String,
+    pub mem_usage: String,
+    pub ports: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]

@@ -16,7 +16,8 @@
   - **Claude Code**：免金鑰自動掃描 `~/.claude/projects/**/*.jsonl`（採 `mtime + size` 快取），統計 5 小時 / 24 小時 / 30 天 Token 與預估花費。
   - **Codex / ChatGPT CLI**：免金鑰自動掃描 `~/.codex/sessions/**/*.jsonl`（支援穿透 symlink）。
   - **Grok (xAI)**：自動偵測 `~/.grok/logs/unified.jsonl`，並支援選填 `XAI_MANAGEMENT_KEY` 與 `XAI_TEAM_ID` 查詢預付餘額。
-- **多種輸出模式**：互動式 TUI（預設）、`--json` 完整遙測快照，以及 `--statusline`（適合整合進 `tmux` / `zsh`）。
+- **多種輸出模式**：互動式 TUI（預設）、`--web [addr]` 內建即時網頁儀表板（預設 `127.0.0.1:9090`）、`--json` 完整遙測快照，以及 `--statusline`（適合整合進 `tmux` / `zsh`）。
+- **Docker 容器即時監控**：若本機可存取 `docker`，自動顯示運行中容器的 CPU%、記憶體與 Port 映射。
 
 ## 編譯與執行
 
@@ -29,6 +30,8 @@ cargo build --release
 
 ```bash
 devtop                 # 啟動互動式 TUI 儀表板
+devtop --web           # 啟動內嵌 Web Dashboard (http://127.0.0.1:9090)
+devtop --web 0.0.0.0:9090  # 開放區域網路瀏覽器存取
 devtop --json          # 輸出單次完整 JSON 遙測快照
 devtop --statusline    # 輸出精簡單行狀態（適合 tmux/zsh）
 devtop --interval 500  # 自訂畫面更新間隔（毫秒）

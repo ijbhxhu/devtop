@@ -1,0 +1,180 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>devtop — AI-Native System Cockpit</title>
+<style>
+  :root {
+    --bg: #0f111a; --card: #161926; --border: #282e45; --text: #c0caf5;
+    --muted: #737aa2; --accent: #7aa2f7; --vram: #7dcfff; --ok: #9ece6a;
+    --warn: #e0af68; --crit: #f7768e; --purple: #bb9af7;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: var(--bg); color: var(--text); font: 13px/1.45 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; padding: 14px; }
+  header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px; padding: 10px 14px; background: var(--card); border: 1px solid var(--border); border-radius: 10px; margin-bottom: 12px; }
+  .brand { font-weight: 700; color: var(--accent); font-size: 15px; }
+  .badge { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 700; background: #1e2a22; color: var(--ok); border: 1px solid var(--ok); }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(330px, 1fr)); gap: 12px; }
+  .card { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 12px; }
+  .card.wide { grid-column: span 2; }
+  @media (max-width: 780px) { .card.wide { grid-column: span 1; } }
+  h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--accent); margin-bottom: 8px; display: flex; justify-content: space-between; }
+  .kv { display: flex; justify-content: space-between; margin: 4px 0; }
+  .muted { color: var(--muted); }
+  .bar-bg { width: 100%; height: 10px; background: #1f2437; border-radius: 6px; overflow: hidden; display: flex; margin: 6px 0; }
+  .bar-fill { height: 100%; transition: width .25s ease; }
+  table { width: 100%; border-collapse: collapse; font-size: 12px; }
+  th { text-align: left; color: var(--muted); border-bottom: 1px solid var(--border); padding: 4px 6px; font-weight: 600; }
+  td { padding: 4px 6px; border-bottom: 1px solid #1d2133; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 240px; }
+  .ok { color: var(--ok); } .warn { color: var(--warn); } .crit { color: var(--crit); } .vram { color: var(--vram); }
+</style>
+</head>
+<body>
+<header>
+  <div><span class="brand">◈ DEVTOP</span> <span id="host-info" class="muted">connecting...</span></div>
+  <div><span id="live-badge" class="badge">● LIVE</span> <span id="ts" class="muted"></span></div>
+</header>
+<div class="grid">
+  <div class="card">
+    <h2><span>CPU &amp; Memory</span><span id="cpu-pct" class="ok">-</span></h2>
+    <div class="bar-bg"><div id="cpu-bar" class="bar-fill" style="width:0%;background:var(--ok)"></div></div>
+    <div class="kv"><span class="muted">Load Avg</span><span id="load-avg">-</span></div>
+    <div class="kv"><span class="muted">Memory</span><span id="mem-text">-</span></div>
+    <div class="bar-bg">
+      <div id="vram-bar" class="bar-fill" style="width:0%;background:var(--vram)"></div>
+      <div id="sys-bar" class="bar-fill" style="width:0%;background:var(--accent)"></div>
+    </div>
+    <div class="kv"><span class="muted">Power / Peak Temp / Fan</span><span id="pwr-temp">-</span></div>
+  </div>
+
+  <div class="card">
+    <h2><span id="gpu-title">GPU</span><span id="gpu-pct" class="ok">-</span></h2>
+    <div class="bar-bg"><div id="gpu-bar" class="bar-fill" style="width:0%;background:var(--accent)"></div></div>
+    <div class="kv"><span class="muted">Clock / Temp / Power</span><span id="gpu-meta">-</span></div>
+    <div class="kv"><span class="muted">VRAM</span><span id="gpu-vram">-</span></div>
+    <div class="kv"><span class="muted">Governor / Mode</span><span id="gpu-gov">-</span></div>
+  </div>
+
+  <div class="card">
+    <h2><span>Local AI (Ollama)</span><span id="ol-status" class="muted">-</span></h2>
+    <table><thead><tr><th>Model</th><th>VRAM</th><th>Ctx</th></tr></thead><tbody id="ol-body"></tbody></table>
+  </div>
+
+  <div class="card">
+    <h2><span>AI Coding Usage</span><span class="muted">Claude / Codex / Grok</span></h2>
+    <table><thead><tr><th>Provider</th><th>5h</th><th>24h</th><th>30d / Bal</th></tr></thead><tbody id="ai-body"></tbody></table>
+  </div>
+
+  <div class="card">
+    <h2><span>Storage &amp; Network</span><span id="net-io" class="muted">-</span></h2>
+    <table><thead><tr><th>Mount</th><th>Use%</th><th>Used / Total</th></tr></thead><tbody id="disk-body"></tbody></table>
+  </div>
+
+  <div class="card">
+    <h2><span>Listening Ports &amp; Docker</span><span id="docker-cnt" class="muted">-</span></h2>
+    <table><thead><tr><th>Port / Container</th><th>PID / CPU</th><th>Process / Status</th></tr></thead><tbody id="ports-body"></tbody></table>
+  </div>
+
+  <div class="card wide">
+    <h2><span>Top Workload Groups</span><span id="oom-badge" class="muted">-</span></h2>
+    <table><thead><tr><th>Group</th><th>Count</th><th>CPU %</th><th>Memory</th><th>Sample</th></tr></thead><tbody id="proc-body"></tbody></table>
+  </div>
+</div>
+<script>
+const fmtB = b => {
+  if (!b) return '0B';
+  const u = ['B','K','M','G','T'];
+  const i = Math.min(4, Math.floor(Math.log(b)/Math.log(1024)));
+  return (b / Math.pow(1024, i)).toFixed(i >= 3 ? 1 : 0) + u[i];
+};
+const fmtT = t => t >= 1e6 ? (t/1e6).toFixed(2)+'M' : t >= 1e3 ? (t/1e3).toFixed(1)+'k' : String(t);
+const lvl = (v, w, c) => v >= c ? 'var(--crit)' : v >= w ? 'var(--warn)' : 'var(--ok)';
+
+function fillTable(tbody, rows) {
+  tbody.replaceChildren(...rows.map(cols => {
+    const tr = document.createElement('tr');
+    cols.forEach(([txt, cls]) => {
+      const td = document.createElement('td');
+      td.textContent = txt;
+      if (cls) td.className = cls;
+      tr.appendChild(td);
+    });
+    return tr;
+  }));
+}
+
+async function poll() {
+  try {
+    const r = await fetch('/api/snapshot');
+    const d = await r.json();
+    document.getElementById('host-info').textContent = `${d.host.hostname} · ${d.host.platform}`;
+    document.getElementById('ts').textContent = d.timestamp;
+
+    const cpuEl = document.getElementById('cpu-pct');
+    cpuEl.textContent = `${d.cpu.total_pct.toFixed(1)}% (${d.cpu.core_count}c)`;
+    const cpuBar = document.getElementById('cpu-bar');
+    cpuBar.style.width = `${Math.min(100, d.cpu.total_pct)}%`;
+    cpuBar.style.background = lvl(d.cpu.total_pct, 70, 90);
+    document.getElementById('load-avg').textContent = d.cpu.load_avg.map(x => x.toFixed(2)).join(' ');
+
+    const memTot = Math.max(1, d.memory.total_bytes);
+    const memPct = d.memory.used_bytes / memTot * 100;
+    const vramUsed = d.gpu.unified_memory ? Math.min(d.ollama.total_vram_bytes || 0, d.memory.used_bytes) : 0;
+    const vramPct = vramUsed / memTot * 100;
+    document.getElementById('mem-text').textContent = `${fmtB(d.memory.used_bytes)} / ${fmtB(memTot)} (${memPct.toFixed(1)}%)`;
+    document.getElementById('vram-bar').style.width = `${vramPct}%`;
+    document.getElementById('sys-bar').style.width = `${Math.max(0, memPct - vramPct)}%`;
+
+    const peakT = d.thermals.reduce((m, t) => Math.max(m, t.temp_c), 0);
+    const fan = d.fan.available ? `${(d.fan.pwm_pct||0).toFixed(0)}% / ${d.fan.rpm||0}RPM` : 'N/A';
+    document.getElementById('pwr-temp').textContent = `${d.power.total_w.toFixed(1)}W · ${peakT.toFixed(1)}°C · ${fan}`;
+
+    document.getElementById('gpu-title').textContent = `GPU · ${d.gpu.name}`;
+    document.getElementById('gpu-pct').textContent = d.gpu.available ? `${d.gpu.utilization_pct.toFixed(1)}%` : 'N/A';
+    const gBar = document.getElementById('gpu-bar');
+    gBar.style.width = `${Math.min(100, d.gpu.utilization_pct)}%`;
+    gBar.style.background = lvl(d.gpu.utilization_pct, 75, 92);
+    const clk = d.gpu.cur_freq_mhz ? `${d.gpu.cur_freq_mhz}/${d.gpu.max_freq_mhz||'-'} MHz` : '-';
+    const gt = d.gpu.temp_c != null ? `${d.gpu.temp_c.toFixed(1)}°C` : '-';
+    const gp = d.gpu.power_w != null ? `${d.gpu.power_w.toFixed(1)}W` : '-';
+    document.getElementById('gpu-meta').textContent = `${clk} · ${gt} · ${gp}`;
+    document.getElementById('gpu-vram').textContent = d.gpu.vram_total_bytes ? `${fmtB(d.gpu.vram_used_bytes||0)} / ${fmtB(d.gpu.vram_total_bytes)}` : '-';
+    document.getElementById('gpu-gov').textContent = `${d.gpu.governor||d.gpu.backend} · ${d.gpu.power_mode||'-'}`;
+
+    document.getElementById('ol-status').textContent = d.ollama.online ? `${d.ollama.running.length} active / ${d.ollama.installed_count} installed` : 'OFFLINE';
+    fillTable(document.getElementById('ol-body'), (d.ollama.running||[]).map(m => [
+      [m.name, ''], [fmtB(m.size_vram_bytes), 'vram'], [m.context_length ? `${Math.round(m.context_length/1024)}k` : '-', 'muted']
+    ]));
+
+    fillTable(document.getElementById('ai-body'), (d.ai_usage||[]).map(a => [
+      [a.provider, a.available ? 'ok' : 'muted'],
+      [fmtT(a.tokens_5h), ''],
+      [fmtT(a.tokens_24h), ''],
+      [a.balance_usd != null ? `$${a.balance_usd.toFixed(2)}` : `${fmtT(a.tokens_30d)} ($${a.est_cost_30d_usd.toFixed(1)})`, 'vram']
+    ]));
+
+    const n0 = (d.network||[])[0];
+    document.getElementById('net-io').textContent = n0 ? `${n0.interface}: ↓${n0.rx_mb_s.toFixed(2)} ↑${n0.tx_mb_s.toFixed(2)} MB/s` : '';
+    fillTable(document.getElementById('disk-body'), (d.disks||[]).map(x => [
+      [x.mount_point, ''], [`${x.used_pct.toFixed(1)}%`, x.used_pct >= 90 ? 'crit' : x.used_pct >= 75 ? 'warn' : 'ok'],
+      [`${fmtB(x.used_bytes)} / ${fmtB(x.total_bytes)}`, 'muted']
+    ]));
+
+    const dCtrs = d.docker_containers || [];
+    document.getElementById('docker-cnt').textContent = `${dCtrs.length} containers · ${(d.listening_ports||[]).length} ports`;
+    const portRows = dCtrs.slice(0, 4).map(c => [[`🐳 ${c.name}`, 'vram'], [c.cpu_pct, ''], [c.status, 'ok']])
+      .concat((d.listening_ports||[]).slice(0, 6).map(p => [[`:${p.port} (${p.proto})`, 'ok'], [p.pid ? String(p.pid) : '-', 'muted'], [p.process_name, '']]));
+    fillTable(document.getElementById('ports-body'), portRows);
+
+    document.getElementById('oom-badge').textContent = d.oom_kills > 0 ? `⚠ OOM Kills: ${d.oom_kills}` : 'OOM: 0';
+    fillTable(document.getElementById('proc-body'), (d.process_groups||[]).slice(0, 10).map(g => [
+      [g.name, ''], [String(g.count), 'muted'], [`${g.cpu_pct.toFixed(1)}%`, 'ok'], [fmtB(g.mem_bytes), 'vram'], [g.sample_cmd, 'muted']
+    ]));
+  } catch (_) {}
+}
+poll();
+setInterval(poll, 1500);
+</script>
+</body>
+</html>

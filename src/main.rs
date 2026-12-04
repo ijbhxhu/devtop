@@ -2,6 +2,7 @@ mod collectors;
 mod config;
 mod model;
 mod ui;
+mod web;
 
 use clap::Parser;
 use collectors::TelemetryEngine;
@@ -34,6 +35,10 @@ struct Cli {
     /// Disable AI coding usage log/API scanning
     #[arg(long)]
     no_ai: bool,
+
+    /// Start built-in web dashboard server (e.g. --web or --web 0.0.0.0:9090)
+    #[arg(long, num_args = 0..=1, default_missing_value = "127.0.0.1:9090")]
+    web: Option<String>,
 }
 
 fn main() {
@@ -72,6 +77,14 @@ fn main() {
                 snap.power.total_w,
                 snap.ollama.running.len()
             );
+        }
+        return;
+    }
+
+    if let Some(bind_addr) = cli.web {
+        if let Err(e) = web::run_web(engine, &bind_addr) {
+            eprintln!("devtop web error: {e}");
+            std::process::exit(1);
         }
         return;
     }

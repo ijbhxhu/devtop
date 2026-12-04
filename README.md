@@ -16,7 +16,8 @@ Built as a modern, crash-proof alternative to `jtop`, `devtop` brings together h
   - **Claude Code**: Zero-auth local incremental scan of `~/.claude/projects/**/*.jsonl` (5h / 24h / 30d tokens & estimated cost).
   - **Codex / ChatGPT CLI**: Zero-auth local scan of `~/.codex/sessions/**/*.jsonl` (follows symlinks).
   - **Grok (xAI)**: Auto-detects `~/.grok/logs/unified.jsonl` and optionally queries xAI Management API prepaid balance when `XAI_MANAGEMENT_KEY` and `XAI_TEAM_ID` are set.
-- **Multiple Output Modes**: Interactive TUI (default), `--json` snapshot, and `--statusline` (for `tmux` / `zsh`).
+- **Multiple Output Modes**: Interactive TUI (default), `--web [addr]` built-in live web dashboard (`127.0.0.1:9090`), `--json` snapshot, and `--statusline` (for `tmux` / `zsh`).
+- **Docker Container Visibility**: Automatically detects running Docker containers with CPU/memory stats and ports when `docker` is accessible.
 
 ## Build & Run
 
@@ -29,6 +30,8 @@ cargo build --release
 
 ```bash
 devtop                 # Launch interactive TUI
+devtop --web           # Launch built-in web dashboard on http://127.0.0.1:9090
+devtop --web 0.0.0.0:9090  # Bind web dashboard on all interfaces
 devtop --json          # Print full telemetry snapshot as JSON
 devtop --statusline    # Print compact one-line status for tmux/zsh
 devtop --interval 500  # Custom refresh interval (ms)

@@ -1,7 +1,9 @@
-use crate::model::{BloatEntry, ListeningPort};
+use crate::model::{BloatEntry, DockerContainer, ListeningPort};
+use serde::Deserialize;
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 
 /// Collects TCP/TCP6 listening sockets from /proc/net/tcp{,6} and maps them to PIDs via /proc/<pid>/fd.
 pub fn collect_listening_ports() -> Vec<ListeningPort> {
@@ -242,6 +244,79 @@ fn dir_size(path: &Path, max_depth: usize) -> u64 {
         total = total.saturating_add(dir_size(&entry.path(), max_depth - 1));
     }
     total
+}
+
+#[derive(Deserialize, Default)]
+struct DockerStatsRow {
+    #[serde(rename = "ID", default)]
+    id: String,
+    #[serde(rename = "CPUPerc", default)]
+    cpu_perc: String,
+    #[serde(rename = "MemUsage", default)]
+    mem_usage: String,
+}
+
+#[derive(Deserialize, Default)]
+struct DockerPsRow {
+    #[serde(rename = "ID", default)]
+    id: String,
+    #[serde(rename = "Names", default)]
+    names: String,
+    #[serde(rename = "Image", default)]
+    image: String,
+    #[serde(rename = "Status", default)]
+    status: String,
+    #[serde(rename = "Ports", default)]
+    ports: String,
+}
+
+/// Collects running Docker containers if the `docker` CLI is accessible; fails gracefully otherwise.
+pub fn collect_docker_containers() -> Vec<DockerContainer> {
+    let Ok(ps_out) = Command::new("docker")
+        .args(["ps", "--format", "{{json .}}"])
+        .output()
+    else {
+        return Vec::new();
+    };
+    if !ps_out.status.success() {
+        return Vec::new();
+    }
+
+    let mut stats_map: HashMap<String, DockerStatsRow> = HashMap::new();
+    if let Ok(st_out) = Command::new("docker")
+        .args(["stats", "--no-stream", "--format", "{{json .}}"])
+        .output()
+    {
+        if st_out.status.success() {
+            for line in String::from_utf8_lossy(&st_out.stdout).lines() {
+                if let Ok(row) = serde_json::from_str::<DockerStatsRow>(line) {
+                    stats_map.insert(row.id.clone(), row);
+                }
+            }
+        }
+    }
+
+    let mut containers = Vec::new();
+    for line in String::from_utf8_lossy(&ps_out.stdout).lines() {
+        let Ok(ps) = serde_json::from_str::<DockerPsRow>(line) else {
+            continue;
+        };
+        let st = stats_map.get(&ps.id);
+        containers.push(DockerContainer {
+            id: ps.id.clone(),
+            name: ps.names,
+            image: ps.image,
+            status: ps.status,
+            cpu_pct: st
+                .map(|s| s.cpu_perc.clone())
+                .unwrap_or_else(|| "-".to_string()),
+            mem_usage: st
+                .map(|s| s.mem_usage.clone())
+                .unwrap_or_else(|| "-".to_string()),
+            ports: ps.ports,
+        });
+    }
+    containers
 }
 
 #[cfg(test)]

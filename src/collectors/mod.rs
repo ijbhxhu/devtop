@@ -7,7 +7,9 @@ pub mod net;
 pub mod ollama;
 pub mod process;
 
-use crate::model::{AiProviderUsage, BloatEntry, ListeningPort, OllamaInfo, Snapshot};
+use crate::model::{
+    AiProviderUsage, BloatEntry, DockerContainer, ListeningPort, OllamaInfo, Snapshot,
+};
 use chrono::Local;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
@@ -25,6 +27,7 @@ struct SlowState {
     listening_ports: Vec<ListeningPort>,
     bloat_entries: Vec<BloatEntry>,
     bloat_scanning: bool,
+    docker_containers: Vec<DockerContainer>,
 }
 
 pub struct TelemetryEngine {
@@ -57,6 +60,7 @@ impl TelemetryEngine {
                 listening_ports: Vec::new(),
                 bloat_entries: Vec::new(),
                 bloat_scanning: false,
+                docker_containers: Vec::new(),
             })),
             cmd_tx: None,
             stop_flag: Arc::new(AtomicBool::new(false)),
@@ -80,6 +84,7 @@ impl TelemetryEngine {
             let mut ai_usage = ai_usage::AiUsageCollector::new();
             let mut last_ollama: Option<Instant> = None;
             let mut last_ports: Option<Instant> = None;
+            let mut last_docker: Option<Instant> = None;
             let mut last_ai: Option<Instant> = None;
             let mut initial_bloat_done = false;
 
@@ -117,6 +122,18 @@ impl TelemetryEngine {
                         guard.listening_ports = ports;
                     }
                     last_ports = Some(Instant::now());
+                }
+
+                if forced_slow
+                    || last_docker
+                        .map(|t| now.duration_since(t) >= Duration::from_secs(6))
+                        .unwrap_or(true)
+                {
+                    let ctrs = dev::collect_docker_containers();
+                    if let Ok(mut guard) = state.lock() {
+                        guard.docker_containers = ctrs;
+                    }
+                    last_docker = Some(Instant::now());
                 }
 
                 if enable_ai
@@ -168,6 +185,7 @@ impl TelemetryEngine {
     pub fn sample_sync(&mut self) -> Snapshot {
         let ollama = ollama::OllamaCollector::new(self.ollama_url.clone()).collect();
         let listening_ports = dev::collect_listening_ports();
+        let docker_containers = dev::collect_docker_containers();
         let ai_usage = if self.enable_ai {
             ai_usage::AiUsageCollector::new().collect()
         } else {
@@ -176,6 +194,7 @@ impl TelemetryEngine {
         if let Ok(mut guard) = self.slow_state.lock() {
             guard.ollama = ollama;
             guard.listening_ports = listening_ports;
+            guard.docker_containers = docker_containers;
             guard.ai_usage = ai_usage;
         }
         self.sample()
@@ -196,19 +215,20 @@ impl TelemetryEngine {
         let oom_kills = dev::collect_oom_kills();
         let (processes, process_groups) = self.process.collect();
 
-        let (ollama, ai_usage, listening_ports, bloat_entries, bloat_scanning) = self
-            .slow_state
-            .lock()
-            .map(|g| {
-                (
-                    g.ollama.clone(),
-                    g.ai_usage.clone(),
-                    g.listening_ports.clone(),
-                    g.bloat_entries.clone(),
-                    g.bloat_scanning,
-                )
-            })
-            .unwrap_or_default();
+        let (ollama, ai_usage, listening_ports, bloat_entries, bloat_scanning, docker_containers) =
+            self.slow_state
+                .lock()
+                .map(|g| {
+                    (
+                        g.ollama.clone(),
+                        g.ai_usage.clone(),
+                        g.listening_ports.clone(),
+                        g.bloat_entries.clone(),
+                        g.bloat_scanning,
+                        g.docker_containers.clone(),
+                    )
+                })
+                .unwrap_or_default();
 
         if gpu.unified_memory && gpu.vram_used_bytes.is_none() && ollama.total_vram_bytes > 0 {
             gpu.vram_used_bytes = Some(ollama.total_vram_bytes);
@@ -230,6 +250,7 @@ impl TelemetryEngine {
             bloat_entries,
             bloat_scanning,
             oom_kills,
+            docker_containers,
             processes,
             process_groups,
             ollama,
