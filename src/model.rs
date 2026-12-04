@@ -12,6 +12,7 @@ pub struct Snapshot {
     pub fan: FanInfo,
     pub disks: Vec<DiskMount>,
     pub disk_io: Vec<DiskIoRate>,
+    pub network: Vec<NetIoRate>,
     pub processes: Vec<ProcessInfo>,
     pub process_groups: Vec<ProcessGroup>,
     pub ollama: OllamaInfo,
@@ -108,6 +109,13 @@ pub struct DiskIoRate {
     pub device: String,
     pub read_mb_s: f64,
     pub write_mb_s: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct NetIoRate {
+    pub interface: String,
+    pub rx_mb_s: f64,
+    pub tx_mb_s: f64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]

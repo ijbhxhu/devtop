@@ -2,6 +2,7 @@ pub mod ai_usage;
 pub mod cpu_mem;
 pub mod disk;
 pub mod jetson;
+pub mod net;
 pub mod ollama;
 pub mod process;
 
@@ -21,6 +22,7 @@ pub struct TelemetryEngine {
     cpu_mem: cpu_mem::CpuMemCollector,
     hw: jetson::HardwareCollector,
     disk: disk::DiskCollector,
+    net: net::NetCollector,
     process: process::ProcessCollector,
     ollama_url: String,
     enable_ai: bool,
@@ -36,6 +38,7 @@ impl TelemetryEngine {
             cpu_mem: cpu_mem::CpuMemCollector::new(),
             hw: jetson::HardwareCollector::new(),
             disk: disk::DiskCollector::new(),
+            net: net::NetCollector::new(),
             process: process::ProcessCollector::new(),
             ollama_url,
             enable_ai,
@@ -62,7 +65,7 @@ impl TelemetryEngine {
 
         let handle = thread::spawn(move || {
             let ollama = ollama::OllamaCollector::new(ollama_url);
-            let ai_usage = ai_usage::AiUsageCollector::new();
+            let mut ai_usage = ai_usage::AiUsageCollector::new();
             let mut last_ollama: Option<Instant> = None;
             let mut last_ai: Option<Instant> = None;
 
@@ -139,6 +142,7 @@ impl TelemetryEngine {
         let fan = self.hw.collect_fan();
         let disks = self.disk.collect_mounts();
         let disk_io = self.disk.collect_io();
+        let network = self.net.collect();
         let (processes, process_groups) = self.process.collect();
 
         let (ollama, ai_usage) = self
@@ -162,6 +166,7 @@ impl TelemetryEngine {
             fan,
             disks,
             disk_io,
+            network,
             processes,
             process_groups,
             ollama,

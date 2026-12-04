@@ -27,6 +27,15 @@ impl ThemeKind {
         }
     }
 
+    pub fn from_name(name: &str) -> Self {
+        match name.to_lowercase().as_str() {
+            "nvidia" | "nvidiamatrix" => ThemeKind::NvidiaMatrix,
+            "catppuccin" => ThemeKind::Catppuccin,
+            "nord" => ThemeKind::Nord,
+            _ => ThemeKind::TokyoNight,
+        }
+    }
+
     pub fn palette(self) -> Palette {
         match self {
             ThemeKind::TokyoNight => Palette {

@@ -1,5 +1,6 @@
 use crate::ui::theme::Palette;
-use crate::ui::{AppState, Tab};
+use crate::ui::{AppState, SortBy, Tab};
+use chrono::{DateTime, Utc};
 use ratatui::layout::{Constraint, Direction, Layout, Rect};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
@@ -32,6 +33,8 @@ pub fn draw(f: &mut Frame, app: &AppState) {
 
     if app.show_help {
         draw_help_modal(f, f.area(), &pal);
+    } else if app.show_detail {
+        draw_detail_modal(f, f.area(), app, &pal);
     }
 }
 
@@ -82,7 +85,7 @@ fn draw_header(f: &mut Frame, area: Rect, app: &AppState, pal: &Palette) {
         )
     };
 
-    let line = Line::from(vec![
+    let mut header_spans = vec![
         Span::styled(
             " ◈ DEVTOP ",
             Style::default()
@@ -100,10 +103,42 @@ fn draw_header(f: &mut Frame, area: Rect, app: &AppState, pal: &Palette) {
         Span::raw(" "),
         tab_pill("2", "Procs", app.tab == Tab::Processes),
         Span::raw(" "),
-        tab_pill("3", "Disk/Therm", app.tab == Tab::StorageThermal),
+        tab_pill("3", "Disk/Net", app.tab == Tab::StorageThermal),
         Span::raw(" "),
         tab_pill("4", "AI/LLM", app.tab == Tab::AiLlm),
-    ]);
+    ];
+
+    // Alert badges in header when thresholds are exceeded
+    let mem_pct = if snap.memory.total_bytes > 0 {
+        (snap.memory.used_bytes as f64) / (snap.memory.total_bytes as f64) * 100.0
+    } else {
+        0.0
+    };
+    let max_disk = snap.disks.iter().map(|d| d.used_pct).fold(0.0_f64, f64::max);
+    let max_temp = snap.thermals.iter().map(|t| t.temp_c).fold(0.0_f64, f64::max);
+    if mem_pct >= 88.0 {
+        header_spans.push(Span::raw(" "));
+        header_spans.push(Span::styled(
+            format!(" ⚠ MEM {mem_pct:.0}% "),
+            Style::default().fg(pal.badge_fg).bg(pal.crit).add_modifier(Modifier::BOLD),
+        ));
+    }
+    if max_disk >= 85.0 {
+        header_spans.push(Span::raw(" "));
+        header_spans.push(Span::styled(
+            format!(" ⚠ DISK {max_disk:.0}% "),
+            Style::default().fg(pal.badge_fg).bg(pal.warn).add_modifier(Modifier::BOLD),
+        ));
+    }
+    if max_temp >= 80.0 {
+        header_spans.push(Span::raw(" "));
+        header_spans.push(Span::styled(
+            format!(" ⚠ {max_temp:.0}°C "),
+            Style::default().fg(pal.badge_fg).bg(pal.crit).add_modifier(Modifier::BOLD),
+        ));
+    }
+
+    let line = Line::from(header_spans);
 
     let title = format!(
         " {} │ up {} │ Theme: {} [t] ",
@@ -116,6 +151,26 @@ fn draw_header(f: &mut Frame, area: Rect, app: &AppState, pal: &Palette) {
 }
 
 fn draw_overview(f: &mut Frame, area: Rect, app: &AppState, pal: &Palette) {
+    // Responsive layout: narrow terminals (<100 cols) stack cleanly
+    if area.width < 100 {
+        let rows = Layout::default()
+            .direction(Direction::Vertical)
+            .constraints([
+                Constraint::Length(6),  // Memory
+                Constraint::Length(10), // GPU
+                Constraint::Length(7),  // Ollama
+                Constraint::Length(6),  // Storage & Net
+                Constraint::Min(6),     // Processes
+            ])
+            .split(area);
+        draw_mem_card(f, rows[0], app, pal);
+        draw_gpu_card(f, rows[1], app, pal);
+        draw_ollama_card(f, rows[2], app, pal);
+        draw_disk_card(f, rows[3], app, pal);
+        draw_process_table(f, rows[4], app, pal, false);
+        return;
+    }
+
     let rows = Layout::default()
         .direction(Direction::Vertical)
         .constraints([
@@ -440,14 +495,22 @@ fn draw_disk_card(f: &mut Frame, area: Rect, app: &AppState, pal: &Palette) {
     }
     if let Some(io) = app.snapshot.disk_io.first() {
         lines.push(Line::from(vec![
-            Span::styled(format!(" I/O {}  ", io.device), Style::default().fg(pal.muted)),
-            Span::styled(format!("▼ {:.1} MB/s", io.read_mb_s), Style::default().fg(pal.ok)),
-            Span::styled("  ", Style::default()),
-            Span::styled(format!("▲ {:.1} MB/s", io.write_mb_s), Style::default().fg(pal.warn)),
+            Span::styled(format!(" Disk {} ", io.device), Style::default().fg(pal.muted)),
+            Span::styled(format!("▼{:.1}", io.read_mb_s), Style::default().fg(pal.ok)),
+            Span::styled(" ", Style::default()),
+            Span::styled(format!("▲{:.1}M/s", io.write_mb_s), Style::default().fg(pal.warn)),
+        ]));
+    }
+    if let Some(net) = app.snapshot.network.first() {
+        lines.push(Line::from(vec![
+            Span::styled(format!(" Net  {} ", truncate(&net.interface, 8)), Style::default().fg(pal.muted)),
+            Span::styled(format!("↓{:.2}", net.rx_mb_s), Style::default().fg(pal.vram)),
+            Span::styled(" ", Style::default()),
+            Span::styled(format!("↑{:.2}M/s", net.tx_mb_s), Style::default().fg(pal.accent_alt)),
         ]));
     }
 
-    let widget = Paragraph::new(lines).block(card(" Storage & Block I/O ".into(), pal.border));
+    let widget = Paragraph::new(lines).block(card(" Storage & Net I/O ".into(), pal.border));
     f.render_widget(widget, area);
 }
 
@@ -482,14 +545,16 @@ fn draw_ollama_card(f: &mut Frame, area: Rect, app: &AppState, pal: &Palette) {
                 .context_length
                 .map(|c| format!("{}k", c / 1024))
                 .unwrap_or_else(|| "-".into());
+            let ttl = fmt_ttl(&m.expires_at);
             lines.push(Line::from(vec![
                 Span::styled(" ● ", Style::default().fg(pal.ok)),
                 Span::styled(
-                    format!("{:<25} ", truncate(&m.name, 25)),
+                    format!("{:<22} ", truncate(&m.name, 22)),
                     Style::default().fg(pal.text).add_modifier(Modifier::BOLD),
                 ),
-                Span::styled(format!("{:>6} ", fmt_bytes(m.size_vram_bytes)), Style::default().fg(pal.vram)),
-                Span::styled(format!("ctx:{ctx}"), Style::default().fg(pal.muted)),
+                Span::styled(format!("{:>5} ", fmt_bytes(m.size_vram_bytes)), Style::default().fg(pal.vram)),
+                Span::styled(format!("{ctx} "), Style::default().fg(pal.muted)),
+                Span::styled(ttl, Style::default().fg(pal.accent)),
             ]));
         }
     }
@@ -550,14 +615,17 @@ fn draw_process_table(f: &mut Frame, area: Rect, app: &AppState, pal: &Palette, 
     } else {
         String::new()
     };
-    let title = format!(" Dev & CI Workloads · {mode}{filter_tag} ");
+    let title = format!(
+        " Dev & CI Workloads · {mode} · Sort: {} [s]{filter_tag} ",
+        app.sort_by.label()
+    );
     let q = app.filter_text.to_lowercase();
 
     if app.grouped_procs {
         let header = Row::new(vec![" ", "Workload Group", "Count", "CPU %", "Memory", "Sample"])
             .style(Style::default().fg(pal.accent).add_modifier(Modifier::BOLD));
 
-        let filtered: Vec<_> = app
+        let mut filtered: Vec<_> = app
             .snapshot
             .process_groups
             .iter()
@@ -567,6 +635,9 @@ fn draw_process_table(f: &mut Frame, area: Rect, app: &AppState, pal: &Palette, 
                     || g.sample_cmd.to_lowercase().contains(&q)
             })
             .collect();
+        if app.sort_by == SortBy::Mem {
+            filtered.sort_by(|a, b| b.mem_bytes.cmp(&a.mem_bytes));
+        }
 
         let sel = app.selected.min(filtered.len().saturating_sub(1));
         let rows: Vec<Row> = filtered
@@ -610,7 +681,7 @@ fn draw_process_table(f: &mut Frame, area: Rect, app: &AppState, pal: &Palette, 
         let header = Row::new(vec![" ", "PID", "Group", "CPU %", "Memory", "Command"])
             .style(Style::default().fg(pal.accent).add_modifier(Modifier::BOLD));
 
-        let filtered: Vec<_> = app
+        let mut filtered: Vec<_> = app
             .snapshot
             .processes
             .iter()
@@ -621,6 +692,9 @@ fn draw_process_table(f: &mut Frame, area: Rect, app: &AppState, pal: &Palette, 
                     || p.cmdline.to_lowercase().contains(&q)
             })
             .collect();
+        if app.sort_by == SortBy::Mem {
+            filtered.sort_by(|a, b| b.mem_bytes.cmp(&a.mem_bytes));
+        }
 
         let sel = app.selected.min(filtered.len().saturating_sub(1));
         let limit = if full { 40 } else { 10 };
@@ -717,26 +791,33 @@ fn draw_storage_thermal_tab(f: &mut Frame, area: Rect, app: &AppState, pal: &Pal
     .block(card(" Mounted Filesystems ".into(), pal.accent));
     f.render_widget(d_table, left_rows[0]);
 
-    let io_header = Row::new(vec!["Device", "Read MB/s", "Write MB/s"])
+    let io_header = Row::new(vec!["Type / Dev", "Read / RX", "Write / TX"])
         .style(Style::default().fg(pal.accent).add_modifier(Modifier::BOLD));
-    let io_rows: Vec<Row> = app
+    let mut io_rows: Vec<Row> = app
         .snapshot
         .disk_io
         .iter()
         .map(|io| {
             Row::new(vec![
-                Cell::from(io.device.clone()),
-                Cell::from(format!("{:.2}", io.read_mb_s)).style(Style::default().fg(pal.ok)),
-                Cell::from(format!("{:.2}", io.write_mb_s)).style(Style::default().fg(pal.warn)),
+                Cell::from(format!("disk:{}", io.device)),
+                Cell::from(format!("{:.2} MB/s", io.read_mb_s)).style(Style::default().fg(pal.ok)),
+                Cell::from(format!("{:.2} MB/s", io.write_mb_s)).style(Style::default().fg(pal.warn)),
             ])
         })
         .collect();
+    for n in &app.snapshot.network {
+        io_rows.push(Row::new(vec![
+            Cell::from(format!("net:{}", n.interface)),
+            Cell::from(format!("{:.2} MB/s", n.rx_mb_s)).style(Style::default().fg(pal.vram)),
+            Cell::from(format!("{:.2} MB/s", n.tx_mb_s)).style(Style::default().fg(pal.accent_alt)),
+        ]));
+    }
     let io_table = Table::new(
         io_rows,
-        [Constraint::Min(12), Constraint::Length(12), Constraint::Length(12)],
+        [Constraint::Min(14), Constraint::Length(12), Constraint::Length(12)],
     )
     .header(io_header)
-    .block(card(" Block Device I/O ".into(), pal.border));
+    .block(card(" Block Disk & Network I/O ".into(), pal.border));
     f.render_widget(io_table, left_rows[1]);
 
     let right_rows = Layout::default()
@@ -813,7 +894,7 @@ fn draw_ai_llm_tab(f: &mut Frame, area: Rect, app: &AppState, pal: &Palette) {
         .split(area);
 
     let ol = &app.snapshot.ollama;
-    let o_header = Row::new(vec!["Model", "Params", "Quant", "VRAM", "Context"])
+    let o_header = Row::new(vec!["Model", "Params", "Quant", "VRAM", "Context", "TTL"])
         .style(Style::default().fg(pal.vram).add_modifier(Modifier::BOLD));
     let o_rows: Vec<Row> = ol
         .running
@@ -829,14 +910,16 @@ fn draw_ai_llm_tab(f: &mut Frame, area: Rect, app: &AppState, pal: &Palette) {
                         .map(|c| c.to_string())
                         .unwrap_or_else(|| "-".into()),
                 ),
+                Cell::from(fmt_ttl(&m.expires_at)).style(Style::default().fg(pal.accent)),
             ])
         })
         .collect();
     let o_table = Table::new(
         o_rows,
         [
-            Constraint::Min(28),
+            Constraint::Min(26),
             Constraint::Length(8),
+            Constraint::Length(10),
             Constraint::Length(10),
             Constraint::Length(10),
             Constraint::Length(10),
@@ -927,20 +1010,22 @@ fn draw_footer(f: &mut Frame, area: Rect, app: &AppState, pal: &Palette) {
         ])
     } else {
         Line::from(vec![
-            Span::styled(" [1-4/Tab]", key_style),
-            Span::styled(" View  ", txt_style),
+            Span::styled("[1-4]", key_style),
+            Span::styled(" View ", txt_style),
             Span::styled("[/]", key_style),
-            Span::styled(" Filter  ", txt_style),
+            Span::styled(" Filter ", txt_style),
             Span::styled("[g]", key_style),
-            Span::styled(" Group  ", txt_style),
+            Span::styled(" Group ", txt_style),
+            Span::styled("[s]", key_style),
+            Span::styled(" Sort ", txt_style),
+            Span::styled("[Enter]", key_style),
+            Span::styled(" Inspect ", txt_style),
             Span::styled("[t]", key_style),
-            Span::styled(" Theme  ", txt_style),
+            Span::styled(" Theme ", txt_style),
             Span::styled("[p]", key_style),
-            Span::styled(" Pause  ", txt_style),
-            Span::styled("[r]", key_style),
-            Span::styled(" Refresh  ", txt_style),
+            Span::styled(" Pause ", txt_style),
             Span::styled("[?]", key_style),
-            Span::styled(" Help  ", txt_style),
+            Span::styled(" Help ", txt_style),
             Span::styled("[q]", key_style),
             Span::styled(" Quit", txt_style),
         ])
@@ -966,8 +1051,12 @@ fn draw_help_modal(f: &mut Frame, area: Rect, pal: &Palette) {
             Span::styled("Live filter processes & workload groups", Style::default().fg(pal.text)),
         ]),
         Line::from(vec![
-            Span::styled("  g                   ", Style::default().fg(pal.accent)),
-            Span::styled("Toggle Grouped Workloads vs Raw PIDs", Style::default().fg(pal.text)),
+            Span::styled("  g / s               ", Style::default().fg(pal.accent)),
+            Span::styled("Toggle Grouped Workloads / Sort (CPU vs Memory)", Style::default().fg(pal.text)),
+        ]),
+        Line::from(vec![
+            Span::styled("  Enter               ", Style::default().fg(pal.accent)),
+            Span::styled("Inspect selected workload group or PID command", Style::default().fg(pal.text)),
         ]),
         Line::from(vec![
             Span::styled("  t                   ", Style::default().fg(pal.accent)),
@@ -988,6 +1077,128 @@ fn draw_help_modal(f: &mut Frame, area: Rect, pal: &Palette) {
     ];
     let modal = Paragraph::new(lines).block(card(" ◈ devtop Keybindings ".into(), pal.accent_alt));
     f.render_widget(modal, popup);
+}
+
+fn draw_detail_modal(f: &mut Frame, area: Rect, app: &AppState, pal: &Palette) {
+    let popup = centered_rect(82, 18, area);
+    f.render_widget(Clear, popup);
+    let q = app.filter_text.to_lowercase();
+    let mut lines = vec![Line::from("")];
+    let title;
+
+    if app.grouped_procs {
+        let mut filtered: Vec<_> = app
+            .snapshot
+            .process_groups
+            .iter()
+            .filter(|g| {
+                q.is_empty()
+                    || g.name.to_lowercase().contains(&q)
+                    || g.sample_cmd.to_lowercase().contains(&q)
+            })
+            .collect();
+        if app.sort_by == SortBy::Mem {
+            filtered.sort_by(|a, b| b.mem_bytes.cmp(&a.mem_bytes));
+        }
+        let sel = app.selected.min(filtered.len().saturating_sub(1));
+        if let Some(g) = filtered.get(sel) {
+            title = format!(" ◈ Group: {} ({} procs) ", g.name, g.count);
+            lines.push(Line::from(vec![
+                Span::styled("  Total CPU: ", Style::default().fg(pal.muted)),
+                Span::styled(format!("{:.1}%", g.cpu_pct), Style::default().fg(pal.accent)),
+                Span::styled("   Total Memory: ", Style::default().fg(pal.muted)),
+                Span::styled(fmt_bytes(g.mem_bytes), Style::default().fg(pal.vram)),
+            ]));
+            lines.push(Line::from(""));
+            let mut members: Vec<_> = app
+                .snapshot
+                .processes
+                .iter()
+                .filter(|p| p.group == g.name)
+                .collect();
+            if app.sort_by == SortBy::Mem {
+                members.sort_by(|a, b| b.mem_bytes.cmp(&a.mem_bytes));
+            }
+            for p in members.into_iter().take(10) {
+                lines.push(Line::from(vec![
+                    Span::styled(format!("  {:>6} ", p.pid), Style::default().fg(pal.accent)),
+                    Span::styled(format!("{:>5.1}% ", p.cpu_pct), Style::default().fg(pal.ok)),
+                    Span::styled(format!("{:>6} ", fmt_bytes(p.mem_bytes)), Style::default().fg(pal.vram)),
+                    Span::styled(truncate(&p.cmdline, 54), Style::default().fg(pal.text)),
+                ]));
+            }
+        } else {
+            title = " ◈ Process Detail ".into();
+            lines.push(Line::from("  No group selected"));
+        }
+    } else {
+        let mut filtered: Vec<_> = app
+            .snapshot
+            .processes
+            .iter()
+            .filter(|p| {
+                q.is_empty()
+                    || p.name.to_lowercase().contains(&q)
+                    || p.group.to_lowercase().contains(&q)
+                    || p.cmdline.to_lowercase().contains(&q)
+            })
+            .collect();
+        if app.sort_by == SortBy::Mem {
+            filtered.sort_by(|a, b| b.mem_bytes.cmp(&a.mem_bytes));
+        }
+        let sel = app.selected.min(filtered.len().saturating_sub(1));
+        if let Some(p) = filtered.get(sel) {
+            title = format!(" ◈ PID {} · {} ", p.pid, p.name);
+            lines.push(Line::from(vec![
+                Span::styled("  Group: ", Style::default().fg(pal.muted)),
+                Span::styled(&p.group, Style::default().fg(pal.accent)),
+                Span::styled("   State: ", Style::default().fg(pal.muted)),
+                Span::styled(&p.state, Style::default().fg(pal.text)),
+                Span::styled("   CPU: ", Style::default().fg(pal.muted)),
+                Span::styled(format!("{:.1}%", p.cpu_pct), Style::default().fg(pal.ok)),
+                Span::styled("   MEM: ", Style::default().fg(pal.muted)),
+                Span::styled(fmt_bytes(p.mem_bytes), Style::default().fg(pal.vram)),
+            ]));
+            lines.push(Line::from(""));
+            lines.push(Line::from(Span::styled("  Command:", Style::default().fg(pal.muted))));
+            lines.push(Line::from(Span::styled(format!("  {}", p.cmdline), Style::default().fg(pal.text))));
+        } else {
+            title = " ◈ Process Detail ".into();
+            lines.push(Line::from("  No process selected"));
+        }
+    }
+
+    lines.push(Line::from(""));
+    lines.push(Line::from(Span::styled(
+        "  Press [Enter] or [Esc] to close",
+        Style::default().fg(pal.muted),
+    )));
+    let modal = Paragraph::new(lines)
+        .wrap(Wrap { trim: false })
+        .block(card(title, pal.accent));
+    f.render_widget(modal, popup);
+}
+
+fn fmt_ttl(expires_at: &str) -> String {
+    if expires_at.is_empty() {
+        return "-".into();
+    }
+    let Ok(exp) = DateTime::parse_from_rfc3339(expires_at) else {
+        return "-".into();
+    };
+    let diff = exp.with_timezone(&Utc) - Utc::now();
+    let secs = diff.num_seconds();
+    if secs <= 0 {
+        "expired".into()
+    } else if secs > 86_400 * 365 {
+        "Forever".into()
+    } else if secs >= 3600 {
+        format!("{}h{}m", secs / 3600, (secs % 3600) / 60)
+    } else if secs >= 60 {
+        format!("{}m{}s", secs / 60, secs % 60)
+    } else {
+        format!("{secs}s")
+    }
 }
 
 fn centered_rect(width: u16, height: u16, r: Rect) -> Rect {

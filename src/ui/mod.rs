@@ -2,6 +2,7 @@ pub mod render;
 pub mod theme;
 
 use crate::collectors::TelemetryEngine;
+use crate::config::UserConfig;
 use crate::model::Snapshot;
 use crossterm::event::{self, Event, KeyCode, KeyModifiers};
 use crossterm::execute;
@@ -43,12 +44,50 @@ impl Tab {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SortBy {
+    Cpu,
+    Mem,
+}
+
+impl SortBy {
+    pub fn toggle(self) -> Self {
+        match self {
+            SortBy::Cpu => SortBy::Mem,
+            SortBy::Mem => SortBy::Cpu,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            SortBy::Cpu => "cpu",
+            SortBy::Mem => "mem",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            SortBy::Cpu => "CPU▼",
+            SortBy::Mem => "MEM▼",
+        }
+    }
+
+    pub fn from_str(s: &str) -> Self {
+        match s.to_lowercase().as_str() {
+            "mem" | "memory" => SortBy::Mem,
+            _ => SortBy::Cpu,
+        }
+    }
+}
+
 pub struct AppState {
     pub tab: Tab,
     pub theme: ThemeKind,
     pub grouped_procs: bool,
+    pub sort_by: SortBy,
     pub paused: bool,
     pub show_help: bool,
+    pub show_detail: bool,
     pub filter_mode: bool,
     pub filter_text: String,
     pub selected: usize,
@@ -58,23 +97,33 @@ pub struct AppState {
 }
 
 impl AppState {
-    pub fn new(initial: Snapshot) -> Self {
+    pub fn new(initial: Snapshot, cfg: &UserConfig) -> Self {
         let mut cpu_history = VecDeque::with_capacity(80);
         let mut gpu_history = VecDeque::with_capacity(80);
         cpu_history.push_back(initial.cpu.total_pct.round() as u64);
         gpu_history.push_back(initial.gpu.utilization_pct.round() as u64);
         Self {
             tab: Tab::Overview,
-            theme: ThemeKind::TokyoNight,
-            grouped_procs: true,
+            theme: ThemeKind::from_name(&cfg.theme),
+            grouped_procs: cfg.grouped_procs,
+            sort_by: SortBy::from_str(&cfg.sort_by),
             paused: false,
             show_help: false,
+            show_detail: false,
             filter_mode: false,
             filter_text: String::new(),
             selected: 0,
             cpu_history,
             gpu_history,
             snapshot: initial,
+        }
+    }
+
+    pub fn to_config(&self) -> UserConfig {
+        UserConfig {
+            theme: self.theme.name().to_string(),
+            grouped_procs: self.grouped_procs,
+            sort_by: self.sort_by.as_str().to_string(),
         }
     }
 
@@ -107,9 +156,10 @@ pub fn run_tui(mut engine: TelemetryEngine, interval_ms: u64) -> io::Result<()> 
         prev_hook(info);
     }));
 
+    let cfg = UserConfig::load();
     engine.start_background_worker();
     let initial = engine.sample();
-    let mut app = AppState::new(initial);
+    let mut app = AppState::new(initial, &cfg);
     let tick_rate = Duration::from_millis(interval_ms.max(250));
     let mut last_tick = Instant::now();
 
@@ -128,7 +178,6 @@ pub fn run_tui(mut engine: TelemetryEngine, interval_ms: u64) -> io::Result<()> 
                     break Ok(());
                 }
 
-                // Filter typing mode
                 if app.filter_mode {
                     match key.code {
                         KeyCode::Esc | KeyCode::Enter => {
@@ -147,7 +196,6 @@ pub fn run_tui(mut engine: TelemetryEngine, interval_ms: u64) -> io::Result<()> 
                     continue;
                 }
 
-                // Help popup dismissal
                 if app.show_help {
                     if matches!(key.code, KeyCode::Char('?') | KeyCode::Esc | KeyCode::Char('q')) {
                         app.show_help = false;
@@ -155,10 +203,26 @@ pub fn run_tui(mut engine: TelemetryEngine, interval_ms: u64) -> io::Result<()> 
                     continue;
                 }
 
+                if app.show_detail {
+                    if matches!(key.code, KeyCode::Enter | KeyCode::Esc | KeyCode::Char('q')) {
+                        app.show_detail = false;
+                    }
+                    continue;
+                }
+
                 match key.code {
                     KeyCode::Char('q') | KeyCode::Esc => break Ok(()),
                     KeyCode::Char('?') => app.show_help = true,
-                    KeyCode::Char('t') => app.theme = app.theme.next(),
+                    KeyCode::Enter => app.show_detail = true,
+                    KeyCode::Char('t') => {
+                        app.theme = app.theme.next();
+                        app.to_config().save();
+                    }
+                    KeyCode::Char('s') => {
+                        app.sort_by = app.sort_by.toggle();
+                        app.selected = 0;
+                        app.to_config().save();
+                    }
                     KeyCode::Char('/') => {
                         app.filter_mode = true;
                         app.selected = 0;
@@ -190,6 +254,7 @@ pub fn run_tui(mut engine: TelemetryEngine, interval_ms: u64) -> io::Result<()> 
                     KeyCode::Char('g') => {
                         app.grouped_procs = !app.grouped_procs;
                         app.selected = 0;
+                        app.to_config().save();
                     }
                     KeyCode::Char('p') | KeyCode::Char(' ') => {
                         app.paused = !app.paused;

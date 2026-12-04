@@ -5,11 +5,26 @@ use std::collections::{HashMap, HashSet};
 use std::fs::{self, File};
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, UNIX_EPOCH};
+
+#[derive(Clone)]
+struct CachedEvent {
+    ts: DateTime<Utc>,
+    tokens: u64,
+    cost_usd: f64,
+}
+
+#[derive(Clone)]
+struct CachedFileEntry {
+    mtime_secs: u64,
+    len: u64,
+    events: Vec<CachedEvent>,
+}
 
 pub struct AiUsageCollector {
     home_dir: PathBuf,
     agent: ureq::Agent,
+    file_cache: HashMap<PathBuf, CachedFileEntry>,
 }
 
 impl AiUsageCollector {
@@ -21,10 +36,14 @@ impl AiUsageCollector {
             .timeout_connect(Duration::from_millis(1500))
             .timeout_read(Duration::from_millis(2500))
             .build();
-        Self { home_dir, agent }
+        Self {
+            home_dir,
+            agent,
+            file_cache: HashMap::new(),
+        }
     }
 
-    pub fn collect(&self) -> Vec<AiProviderUsage> {
+    pub fn collect(&mut self) -> Vec<AiProviderUsage> {
         let now = Utc::now();
         vec![
             self.collect_claude(now),
@@ -33,7 +52,7 @@ impl AiUsageCollector {
         ]
     }
 
-    fn collect_claude(&self, now: DateTime<Utc>) -> AiProviderUsage {
+    fn collect_claude(&mut self, now: DateTime<Utc>) -> AiProviderUsage {
         let roots = [
             self.home_dir.join(".claude/projects"),
             self.home_dir.join(".config/claude/projects"),
@@ -69,49 +88,53 @@ impl AiUsageCollector {
             if !file_modified_within(path, ChronoDuration::days(35)) {
                 continue;
             }
-            let mut file_has_24h = false;
-            // Deduplicate streamed assistant chunks by message.id when present
-            let mut seen_msg_ids: HashMap<String, (DateTime<Utc>, String, u64, u64, u64, u64)> =
-                HashMap::new();
-            let mut anon_events: Vec<(DateTime<Utc>, String, u64, u64, u64, u64)> = Vec::new();
-
-            if let Ok(file) = File::open(path) {
-                for line in BufReader::new(file).lines().map_while(Result::ok) {
-                    if !line.contains("\"usage\"") {
-                        continue;
-                    }
-                    if let Some((msg_id, ts, model, inp, out, cache_w, cache_r)) =
-                        parse_claude_line(&line)
-                    {
-                        if ts < cutoff_30d {
+            let events = self.get_or_parse(path, |p| {
+                let mut seen_msg_ids: HashMap<String, CachedEvent> = HashMap::new();
+                let mut anon_events: Vec<CachedEvent> = Vec::new();
+                if let Ok(file) = File::open(p) {
+                    for line in BufReader::new(file).lines().map_while(Result::ok) {
+                        if !line.contains("\"usage\"") {
                             continue;
                         }
-                        if let Some(id) = msg_id {
-                            seen_msg_ids.insert(id, (ts, model, inp, out, cache_w, cache_r));
-                        } else {
-                            anon_events.push((ts, model, inp, out, cache_w, cache_r));
+                        if let Some((msg_id, ts, model, inp, out, cache_w, cache_r)) =
+                            parse_claude_line(&line)
+                        {
+                            let ev = CachedEvent {
+                                ts,
+                                tokens: inp + out + cache_w + cache_r,
+                                cost_usd: estimate_claude_cost(&model, inp, out, cache_w, cache_r),
+                            };
+                            if let Some(id) = msg_id {
+                                seen_msg_ids.insert(id, ev);
+                            } else {
+                                anon_events.push(ev);
+                            }
                         }
                     }
                 }
-            }
+                seen_msg_ids
+                    .into_values()
+                    .chain(anon_events)
+                    .collect()
+            });
 
-            for (ts, model, inp, out, cache_w, cache_r) in
-                seen_msg_ids.into_values().chain(anon_events.into_iter())
-            {
-                let total = inp + out + cache_w + cache_r;
-                let cost = estimate_claude_cost(&model, inp, out, cache_w, cache_r);
-                tokens_30d = tokens_30d.saturating_add(total);
-                cost_30d += cost;
-                if ts >= cutoff_24h {
-                    tokens_24h = tokens_24h.saturating_add(total);
-                    cost_24h += cost;
+            let mut file_has_24h = false;
+            for ev in events {
+                if ev.ts < cutoff_30d {
+                    continue;
+                }
+                tokens_30d = tokens_30d.saturating_add(ev.tokens);
+                cost_30d += ev.cost_usd;
+                if ev.ts >= cutoff_24h {
+                    tokens_24h = tokens_24h.saturating_add(ev.tokens);
+                    cost_24h += ev.cost_usd;
                     file_has_24h = true;
                 }
-                if ts >= cutoff_5h {
-                    tokens_5h = tokens_5h.saturating_add(total);
+                if ev.ts >= cutoff_5h {
+                    tokens_5h = tokens_5h.saturating_add(ev.tokens);
                 }
-                if last_ts.map(|l| ts > l).unwrap_or(true) {
-                    last_ts = Some(ts);
+                if last_ts.map(|l| ev.ts > l).unwrap_or(true) {
+                    last_ts = Some(ev.ts);
                 }
             }
             if file_has_24h {
@@ -135,7 +158,7 @@ impl AiUsageCollector {
         }
     }
 
-    fn collect_codex(&self, now: DateTime<Utc>) -> AiProviderUsage {
+    fn collect_codex(&mut self, now: DateTime<Utc>) -> AiProviderUsage {
         let root = self.home_dir.join(".codex/sessions");
         let mut files = Vec::new();
         collect_jsonl_files(&root, &mut files, 6);
@@ -166,50 +189,61 @@ impl AiUsageCollector {
             if !file_modified_within(path, ChronoDuration::days(35)) {
                 continue;
             }
+            let events = self.get_or_parse(path, |p| {
+                let mut out_events = Vec::new();
+                let mut prev_total = 0u64;
+                let mut prev_in = 0u64;
+                let mut prev_cached = 0u64;
+                let mut prev_out = 0u64;
+
+                if let Ok(file) = File::open(p) {
+                    for line in BufReader::new(file).lines().map_while(Result::ok) {
+                        if !line.contains("token_count") {
+                            continue;
+                        }
+                        if let Some((ts, tot_in, tot_cached, tot_out, tot_all)) =
+                            parse_codex_line(&line)
+                        {
+                            if tot_all <= prev_total {
+                                continue;
+                            }
+                            let d_in = tot_in.saturating_sub(prev_in);
+                            let d_cached = tot_cached.saturating_sub(prev_cached);
+                            let d_out = tot_out.saturating_sub(prev_out);
+                            let d_all = tot_all.saturating_sub(prev_total);
+                            prev_total = tot_all;
+                            prev_in = tot_in;
+                            prev_cached = tot_cached;
+                            prev_out = tot_out;
+
+                            out_events.push(CachedEvent {
+                                ts,
+                                tokens: d_all,
+                                cost_usd: estimate_openai_cost(d_in, d_cached, d_out),
+                            });
+                        }
+                    }
+                }
+                out_events
+            });
+
             let mut file_has_24h = false;
-            let mut prev_total = 0u64;
-            let mut prev_in = 0u64;
-            let mut prev_cached = 0u64;
-            let mut prev_out = 0u64;
-
-            if let Ok(file) = File::open(path) {
-                for line in BufReader::new(file).lines().map_while(Result::ok) {
-                    if !line.contains("token_count") {
-                        continue;
-                    }
-                    if let Some((ts, tot_in, tot_cached, tot_out, tot_all)) =
-                        parse_codex_line(&line)
-                    {
-                        if tot_all <= prev_total {
-                            continue;
-                        }
-                        let d_in = tot_in.saturating_sub(prev_in);
-                        let d_cached = tot_cached.saturating_sub(prev_cached);
-                        let d_out = tot_out.saturating_sub(prev_out);
-                        let d_all = tot_all.saturating_sub(prev_total);
-                        prev_total = tot_all;
-                        prev_in = tot_in;
-                        prev_cached = tot_cached;
-                        prev_out = tot_out;
-
-                        if ts < cutoff_30d {
-                            continue;
-                        }
-                        let cost = estimate_openai_cost(d_in, d_cached, d_out);
-                        tokens_30d = tokens_30d.saturating_add(d_all);
-                        cost_30d += cost;
-                        if ts >= cutoff_24h {
-                            tokens_24h = tokens_24h.saturating_add(d_all);
-                            cost_24h += cost;
-                            file_has_24h = true;
-                        }
-                        if ts >= cutoff_5h {
-                            tokens_5h = tokens_5h.saturating_add(d_all);
-                        }
-                        if last_ts.map(|l| ts > l).unwrap_or(true) {
-                            last_ts = Some(ts);
-                        }
-                    }
+            for ev in events {
+                if ev.ts < cutoff_30d {
+                    continue;
+                }
+                tokens_30d = tokens_30d.saturating_add(ev.tokens);
+                cost_30d += ev.cost_usd;
+                if ev.ts >= cutoff_24h {
+                    tokens_24h = tokens_24h.saturating_add(ev.tokens);
+                    cost_24h += ev.cost_usd;
+                    file_has_24h = true;
+                }
+                if ev.ts >= cutoff_5h {
+                    tokens_5h = tokens_5h.saturating_add(ev.tokens);
+                }
+                if last_ts.map(|l| ev.ts > l).unwrap_or(true) {
+                    last_ts = Some(ev.ts);
                 }
             }
             if file_has_24h {
@@ -231,6 +265,40 @@ impl AiUsageCollector {
             last_activity: last_ts.map(|t| t.format("%m-%d %H:%M UTC").to_string()),
             note: format!("{} session files scanned", files.len()),
         }
+    }
+
+    fn get_or_parse<F>(&mut self, path: &Path, parser: F) -> Vec<CachedEvent>
+    where
+        F: FnOnce(&Path) -> Vec<CachedEvent>,
+    {
+        let meta = match fs::metadata(path) {
+            Ok(m) => m,
+            Err(_) => return Vec::new(),
+        };
+        let len = meta.len();
+        let mtime_secs = meta
+            .modified()
+            .ok()
+            .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+
+        if let Some(cached) = self.file_cache.get(path) {
+            if cached.mtime_secs == mtime_secs && cached.len == len {
+                return cached.events.clone();
+            }
+        }
+
+        let events = parser(path);
+        self.file_cache.insert(
+            path.to_path_buf(),
+            CachedFileEntry {
+                mtime_secs,
+                len,
+                events: events.clone(),
+            },
+        );
+        events
     }
 
     fn collect_grok(&self, now: DateTime<Utc>) -> AiProviderUsage {
