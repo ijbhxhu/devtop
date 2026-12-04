@@ -724,7 +724,7 @@ fn draw_process_table(f: &mut Frame, area: Rect, app: &AppState, pal: &Palette, 
             })
             .collect();
         if app.sort_by == SortBy::Mem {
-            filtered.sort_by(|a, b| b.mem_bytes.cmp(&a.mem_bytes));
+            filtered.sort_by_key(|a| std::cmp::Reverse(a.mem_bytes));
         }
 
         let sel = app.selected.min(filtered.len().saturating_sub(1));
@@ -785,7 +785,7 @@ fn draw_process_table(f: &mut Frame, area: Rect, app: &AppState, pal: &Palette, 
             })
             .collect();
         if app.sort_by == SortBy::Mem {
-            filtered.sort_by(|a, b| b.mem_bytes.cmp(&a.mem_bytes));
+            filtered.sort_by_key(|a| std::cmp::Reverse(a.mem_bytes));
         }
 
         let sel = app.selected.min(filtered.len().saturating_sub(1));
@@ -1319,7 +1319,7 @@ fn draw_detail_modal(f: &mut Frame, area: Rect, app: &AppState, pal: &Palette) {
             })
             .collect();
         if app.sort_by == SortBy::Mem {
-            filtered.sort_by(|a, b| b.mem_bytes.cmp(&a.mem_bytes));
+            filtered.sort_by_key(|a| std::cmp::Reverse(a.mem_bytes));
         }
         let sel = app.selected.min(filtered.len().saturating_sub(1));
         if let Some(g) = filtered.get(sel) {
@@ -1341,7 +1341,7 @@ fn draw_detail_modal(f: &mut Frame, area: Rect, app: &AppState, pal: &Palette) {
                 .filter(|p| p.group == g.name)
                 .collect();
             if app.sort_by == SortBy::Mem {
-                members.sort_by(|a, b| b.mem_bytes.cmp(&a.mem_bytes));
+                members.sort_by_key(|a| std::cmp::Reverse(a.mem_bytes));
             }
             for p in members.into_iter().take(10) {
                 lines.push(Line::from(vec![
@@ -1371,7 +1371,7 @@ fn draw_detail_modal(f: &mut Frame, area: Rect, app: &AppState, pal: &Palette) {
             })
             .collect();
         if app.sort_by == SortBy::Mem {
-            filtered.sort_by(|a, b| b.mem_bytes.cmp(&a.mem_bytes));
+            filtered.sort_by_key(|a| std::cmp::Reverse(a.mem_bytes));
         }
         let sel = app.selected.min(filtered.len().saturating_sub(1));
         if let Some(p) = filtered.get(sel) {

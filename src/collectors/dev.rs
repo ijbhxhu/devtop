@@ -214,7 +214,7 @@ pub fn scan_disk_bloat() -> Vec<BloatEntry> {
         }
     }
 
-    entries.sort_by(|a, b| b.size_bytes.cmp(&a.size_bytes));
+    entries.sort_by_key(|a| std::cmp::Reverse(a.size_bytes));
     entries
 }
 

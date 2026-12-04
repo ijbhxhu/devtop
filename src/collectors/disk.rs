@@ -63,7 +63,7 @@ impl DiskCollector {
             }
         }
 
-        mounts.sort_by(|a, b| a.mount_point.cmp(&b.mount_point));
+        mounts.sort_by_key(|a| a.mount_point.clone());
         mounts
     }
 
@@ -110,7 +110,7 @@ impl DiskCollector {
         }
 
         self.prev_stats = curr_map;
-        rates.sort_by(|a, b| a.device.cmp(&b.device));
+        rates.sort_by_key(|a| a.device.clone());
         rates
     }
 }

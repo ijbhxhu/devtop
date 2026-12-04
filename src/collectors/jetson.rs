@@ -144,7 +144,7 @@ impl HardwareCollector {
             });
         }
 
-        sensors.sort_by(|a, b| a.name.cmp(&b.name));
+        sensors.sort_by_key(|a| a.name.clone());
         sensors
     }
 
