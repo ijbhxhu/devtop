@@ -77,14 +77,10 @@ impl NetCollector {
 }
 
 fn is_primary_net_iface(iface: &str) -> bool {
-    if iface == "lo"
+    !(iface == "lo"
         || iface.starts_with("veth")
         || iface.starts_with("br-")
-        || iface.starts_with("docker")
-    {
-        return false;
-    }
-    true
+        || iface.starts_with("docker"))
 }
 
 #[cfg(test)]
