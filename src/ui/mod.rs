@@ -22,6 +22,7 @@ pub enum Tab {
     Processes,
     StorageThermal,
     AiLlm,
+    PortsBloat,
 }
 
 impl Tab {
@@ -30,16 +31,18 @@ impl Tab {
             Tab::Overview => Tab::Processes,
             Tab::Processes => Tab::StorageThermal,
             Tab::StorageThermal => Tab::AiLlm,
-            Tab::AiLlm => Tab::Overview,
+            Tab::AiLlm => Tab::PortsBloat,
+            Tab::PortsBloat => Tab::Overview,
         }
     }
 
     pub fn prev(self) -> Self {
         match self {
-            Tab::Overview => Tab::AiLlm,
+            Tab::Overview => Tab::PortsBloat,
             Tab::Processes => Tab::Overview,
             Tab::StorageThermal => Tab::Processes,
             Tab::AiLlm => Tab::StorageThermal,
+            Tab::PortsBloat => Tab::AiLlm,
         }
     }
 }
@@ -242,6 +245,13 @@ pub fn run_tui(mut engine: TelemetryEngine, interval_ms: u64) -> io::Result<()> 
                     KeyCode::Char('4') => {
                         app.tab = Tab::AiLlm;
                         app.selected = 0;
+                    }
+                    KeyCode::Char('5') => {
+                        app.tab = Tab::PortsBloat;
+                        app.selected = 0;
+                    }
+                    KeyCode::Char('d') => {
+                        engine.trigger_bloat_scan();
                     }
                     KeyCode::Tab | KeyCode::Right | KeyCode::Char('l') => {
                         app.tab = app.tab.next();

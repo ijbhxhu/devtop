@@ -27,6 +27,7 @@ pub fn draw(f: &mut Frame, app: &AppState) {
         Tab::Processes => draw_processes_tab(f, chunks[1], app, &pal),
         Tab::StorageThermal => draw_storage_thermal_tab(f, chunks[1], app, &pal),
         Tab::AiLlm => draw_ai_llm_tab(f, chunks[1], app, &pal),
+        Tab::PortsBloat => draw_ports_bloat_tab(f, chunks[1], app, &pal),
     }
 
     draw_footer(f, chunks[2], app, &pal);
@@ -106,6 +107,8 @@ fn draw_header(f: &mut Frame, area: Rect, app: &AppState, pal: &Palette) {
         tab_pill("3", "Disk/Net", app.tab == Tab::StorageThermal),
         Span::raw(" "),
         tab_pill("4", "AI/LLM", app.tab == Tab::AiLlm),
+        Span::raw(" "),
+        tab_pill("5", "Ports/Bloat", app.tab == Tab::PortsBloat),
     ];
 
     // Alert badges in header when thresholds are exceeded
@@ -135,6 +138,13 @@ fn draw_header(f: &mut Frame, area: Rect, app: &AppState, pal: &Palette) {
         header_spans.push(Span::styled(
             format!(" ⚠ {max_temp:.0}°C "),
             Style::default().fg(pal.badge_fg).bg(pal.crit).add_modifier(Modifier::BOLD),
+        ));
+    }
+    if snap.oom_kills > 0 {
+        header_spans.push(Span::raw(" "));
+        header_spans.push(Span::styled(
+            format!(" ⚠ OOM:{} ", snap.oom_kills),
+            Style::default().fg(pal.badge_fg).bg(pal.warn).add_modifier(Modifier::BOLD),
         ));
     }
 
@@ -1010,7 +1020,7 @@ fn draw_footer(f: &mut Frame, area: Rect, app: &AppState, pal: &Palette) {
         ])
     } else {
         Line::from(vec![
-            Span::styled("[1-4]", key_style),
+            Span::styled("[1-5]", key_style),
             Span::styled(" View ", txt_style),
             Span::styled("[/]", key_style),
             Span::styled(" Filter ", txt_style),
@@ -1018,12 +1028,12 @@ fn draw_footer(f: &mut Frame, area: Rect, app: &AppState, pal: &Palette) {
             Span::styled(" Group ", txt_style),
             Span::styled("[s]", key_style),
             Span::styled(" Sort ", txt_style),
+            Span::styled("[d]", key_style),
+            Span::styled(" Bloat ", txt_style),
             Span::styled("[Enter]", key_style),
             Span::styled(" Inspect ", txt_style),
             Span::styled("[t]", key_style),
             Span::styled(" Theme ", txt_style),
-            Span::styled("[p]", key_style),
-            Span::styled(" Pause ", txt_style),
             Span::styled("[?]", key_style),
             Span::styled(" Help ", txt_style),
             Span::styled("[q]", key_style),
@@ -1031,6 +1041,82 @@ fn draw_footer(f: &mut Frame, area: Rect, app: &AppState, pal: &Palette) {
         ])
     };
     f.render_widget(Paragraph::new(line).wrap(Wrap { trim: true }), area);
+}
+
+fn draw_ports_bloat_tab(f: &mut Frame, area: Rect, app: &AppState, pal: &Palette) {
+    let cols = Layout::default()
+        .direction(Direction::Horizontal)
+        .constraints([Constraint::Percentage(52), Constraint::Percentage(48)])
+        .split(area);
+
+    // Left: Listening Ports
+    let p_header = Row::new(vec!["Port", "Proto", "Bind", "PID", "Process"])
+        .style(Style::default().fg(pal.accent).add_modifier(Modifier::BOLD));
+    let p_rows: Vec<Row> = app
+        .snapshot
+        .listening_ports
+        .iter()
+        .map(|lp| {
+            Row::new(vec![
+                Cell::from(lp.port.to_string()).style(Style::default().fg(pal.ok).add_modifier(Modifier::BOLD)),
+                Cell::from(lp.proto.clone()).style(Style::default().fg(pal.muted)),
+                Cell::from(lp.bind.clone()),
+                Cell::from(lp.pid.map(|p| p.to_string()).unwrap_or_else(|| "-".into())),
+                Cell::from(lp.process_name.clone()).style(Style::default().fg(pal.text)),
+            ])
+        })
+        .collect();
+    let p_table = Table::new(
+        p_rows,
+        [
+            Constraint::Length(7),
+            Constraint::Length(6),
+            Constraint::Length(10),
+            Constraint::Length(8),
+            Constraint::Min(14),
+        ],
+    )
+    .header(p_header)
+    .block(card(
+        format!(" Listening Ports ({}) ", app.snapshot.listening_ports.len()),
+        pal.accent,
+    ));
+    f.render_widget(p_table, cols[0]);
+
+    // Right: Bloat Radar
+    let b_header = Row::new(vec!["Category", "Size", "Path"])
+        .style(Style::default().fg(pal.warn).add_modifier(Modifier::BOLD));
+    let b_rows: Vec<Row> = app
+        .snapshot
+        .bloat_entries
+        .iter()
+        .map(|b| {
+            let color = if b.size_bytes >= 10 * 1024 * 1024 * 1024 {
+                pal.crit
+            } else if b.size_bytes >= 1024 * 1024 * 1024 {
+                pal.warn
+            } else {
+                pal.text
+            };
+            Row::new(vec![
+                Cell::from(b.label.clone()).style(Style::default().fg(pal.text)),
+                Cell::from(fmt_bytes(b.size_bytes)).style(Style::default().fg(color).add_modifier(Modifier::BOLD)),
+                Cell::from(truncate(&b.path, 34)).style(Style::default().fg(pal.muted)),
+            ])
+        })
+        .collect();
+    let scan_badge = if app.snapshot.bloat_scanning {
+        "Scanning..."
+    } else {
+        "Press [d] to rescan"
+    };
+    let b_table = Table::new(
+        b_rows,
+        [Constraint::Length(24), Constraint::Length(8), Constraint::Min(18)],
+    )
+    .header(b_header)
+    .block(card(format!(" Disk Bloat Radar · {scan_badge} "), pal.warn));
+    f.render_widget(b_table, cols[1]);
 }
 
 fn draw_help_modal(f: &mut Frame, area: Rect, pal: &Palette) {

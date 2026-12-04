@@ -159,8 +159,8 @@ pub fn classify_dev_group(name: &str, cmdline: &str) -> &'static str {
         "Ollama / Local LLM"
     } else if n.contains("docker") || n.contains("containerd") || n.contains("runc") {
         "Docker / Containers"
-    } else if c.contains("agent.listener") || c.contains("agent.worker") || c.contains("myagent") {
-        "CI / Azure Agent"
+    } else if c.contains("agent.listener") || c.contains("agent.worker") || c.contains("actions.runner") {
+        "CI / Build Agent"
     } else if n.contains("postgres") || n.contains("redis") || n.contains("mysql") || n.contains("mongod") {
         "Databases / Cache"
     } else if n == "node" || n.contains("npm") || n.contains("pnpm") || n.contains("vite") || n.contains("claude") || n.contains("codex") {

@@ -13,6 +13,10 @@ pub struct Snapshot {
     pub disks: Vec<DiskMount>,
     pub disk_io: Vec<DiskIoRate>,
     pub network: Vec<NetIoRate>,
+    pub listening_ports: Vec<ListeningPort>,
+    pub bloat_entries: Vec<BloatEntry>,
+    pub bloat_scanning: bool,
+    pub oom_kills: u64,
     pub processes: Vec<ProcessInfo>,
     pub process_groups: Vec<ProcessGroup>,
     pub ollama: OllamaInfo,
@@ -116,6 +120,22 @@ pub struct NetIoRate {
     pub interface: String,
     pub rx_mb_s: f64,
     pub tx_mb_s: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct ListeningPort {
+    pub proto: String,
+    pub port: u16,
+    pub bind: String,
+    pub pid: Option<i32>,
+    pub process_name: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct BloatEntry {
+    pub label: String,
+    pub path: String,
+    pub size_bytes: u64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]

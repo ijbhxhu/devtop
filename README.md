@@ -8,7 +8,7 @@ Built as a modern, crash-proof alternative to `jtop`, `devtop` brings together h
 
 - **Crash-Proof by Design**: Reads Linux `/sys` and `/proc` directly with strict fault isolation—short-lived CI/Docker/Node PIDs (`ENOENT`/`ESRCH`) and power-gated thermal zones never crash the monitor.
 - **NVIDIA Jetson + General GPU Support**: First-class support for Jetson AGX Orin (`tegra-sysfs` GPU load/freq, unified memory, `thermal_zone*`, INA3221 power rails, `pwmfan`/`pwm_tach`) without requiring `sudo`, plus automatic `nvidia-smi` fallback for discrete GPUs.
-- **Engineer-Focused Storage, Network & Processes**: Mounted filesystem usage, inode usage, live block I/O (MB/s), network RX/TX throughput (MB/s), and semantic developer workload grouping (`Ollama / Local LLM`, `Docker / Containers`, `CI / Azure Agent`, `Node / AI CLI`, `Databases / Cache`, `Python / ML`).
+- **Engineer-Focused Storage, Network, Ports & Bloat**: Mounted filesystem usage, inode usage, live block I/O (MB/s), network RX/TX throughput (MB/s), TCP listening port-to-PID mapping, async disk bloat radar (`[d]`), OOM kill alerts, and semantic developer workload grouping.
 - **Local AI Visibility (Ollama)**: Live `/api/ps` and `/api/tags` polling showing loaded models, VRAM footprint, context length, and TTL countdown alongside unified memory.
 - **AI Coding Usage Tracking**:
   - **Claude Code**: Zero-auth local incremental scan of `~/.claude/projects/**/*.jsonl` (5h / 24h / 30d tokens & estimated cost).
@@ -35,12 +35,13 @@ devtop --no-ai         # Skip AI coding usage scanning
 
 ### Keybindings
 
-- `1`–`4` or `Tab` / `h` / `l`: Switch tabs (`Cockpit`, `Procs`, `Disk/Net`, `AI/LLM`)
+- `1`–`5` or `Tab` / `h` / `l`: Switch tabs (`Cockpit`, `Procs`, `Disk/Net`, `AI/LLM`, `Ports/Bloat`)
 - `j` / `k` or `↑` / `↓`: Move selection in process list
 - `Enter`: Inspect selected workload group or PID command
 - `/`: Live filter processes & groups
 - `g`: Toggle Grouped Workloads vs Raw PIDs
 - `s`: Toggle sort order (`CPU%` vs `Memory`)
+- `d`: Trigger async Disk Bloat Radar scan
 - `t`: Cycle theme (`TokyoNight` / `NVIDIA` / `Catppuccin` / `Nord`, persisted to `~/.config/devtop/config.json`)
 - `p` or `Space`: Pause / Resume updates
 - `r`: Force refresh Ollama & AI usage

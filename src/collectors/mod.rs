@@ -1,21 +1,30 @@
 pub mod ai_usage;
 pub mod cpu_mem;
+pub mod dev;
 pub mod disk;
 pub mod jetson;
 pub mod net;
 pub mod ollama;
 pub mod process;
 
-use crate::model::{AiProviderUsage, OllamaInfo, Snapshot};
+use crate::model::{AiProviderUsage, BloatEntry, ListeningPort, OllamaInfo, Snapshot};
 use chrono::Local;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
+enum WorkerCmd {
+    RefreshSlow,
+    ScanBloat,
+}
+
 struct SlowState {
     ollama: OllamaInfo,
     ai_usage: Vec<AiProviderUsage>,
+    listening_ports: Vec<ListeningPort>,
+    bloat_entries: Vec<BloatEntry>,
+    bloat_scanning: bool,
 }
 
 pub struct TelemetryEngine {
@@ -27,7 +36,7 @@ pub struct TelemetryEngine {
     ollama_url: String,
     enable_ai: bool,
     slow_state: Arc<Mutex<SlowState>>,
-    refresh_tx: Option<mpsc::Sender<()>>,
+    cmd_tx: Option<mpsc::Sender<WorkerCmd>>,
     stop_flag: Arc<AtomicBool>,
     worker: Option<JoinHandle<()>>,
 }
@@ -45,19 +54,22 @@ impl TelemetryEngine {
             slow_state: Arc::new(Mutex::new(SlowState {
                 ollama: OllamaInfo::default(),
                 ai_usage: Vec::new(),
+                listening_ports: Vec::new(),
+                bloat_entries: Vec::new(),
+                bloat_scanning: false,
             })),
-            refresh_tx: None,
+            cmd_tx: None,
             stop_flag: Arc::new(AtomicBool::new(false)),
             worker: None,
         }
     }
 
-    /// Starts the non-blocking background worker for Ollama & AI usage polling (used in TUI mode).
+    /// Starts the non-blocking background worker for Ollama, AI usage, listening ports & bloat scans.
     pub fn start_background_worker(&mut self) {
         if self.worker.is_some() {
             return;
         }
-        let (tx, rx) = mpsc::channel::<()>();
+        let (tx, rx) = mpsc::channel::<WorkerCmd>();
         let state = Arc::clone(&self.slow_state);
         let stop = Arc::clone(&self.stop_flag);
         let ollama_url = self.ollama_url.clone();
@@ -67,16 +79,23 @@ impl TelemetryEngine {
             let ollama = ollama::OllamaCollector::new(ollama_url);
             let mut ai_usage = ai_usage::AiUsageCollector::new();
             let mut last_ollama: Option<Instant> = None;
+            let mut last_ports: Option<Instant> = None;
             let mut last_ai: Option<Instant> = None;
+            let mut initial_bloat_done = false;
 
             while !stop.load(Ordering::Relaxed) {
                 let now = Instant::now();
-                let mut forced = false;
-                while rx.try_recv().is_ok() {
-                    forced = true;
+                let mut forced_slow = false;
+                let mut scan_bloat = !initial_bloat_done;
+
+                while let Ok(cmd) = rx.try_recv() {
+                    match cmd {
+                        WorkerCmd::RefreshSlow => forced_slow = true,
+                        WorkerCmd::ScanBloat => scan_bloat = true,
+                    }
                 }
 
-                if forced
+                if forced_slow
                     || last_ollama
                         .map(|t| now.duration_since(t) >= Duration::from_secs(3))
                         .unwrap_or(true)
@@ -88,8 +107,20 @@ impl TelemetryEngine {
                     last_ollama = Some(Instant::now());
                 }
 
+                if forced_slow
+                    || last_ports
+                        .map(|t| now.duration_since(t) >= Duration::from_secs(4))
+                        .unwrap_or(true)
+                {
+                    let ports = dev::collect_listening_ports();
+                    if let Ok(mut guard) = state.lock() {
+                        guard.listening_ports = ports;
+                    }
+                    last_ports = Some(Instant::now());
+                }
+
                 if enable_ai
-                    && (forced
+                    && (forced_slow
                         || last_ai
                             .map(|t| now.duration_since(t) >= Duration::from_secs(30))
                             .unwrap_or(true))
@@ -101,24 +132,42 @@ impl TelemetryEngine {
                     last_ai = Some(Instant::now());
                 }
 
-                // Wait up to 250ms for a manual refresh signal before next check
+                if scan_bloat {
+                    initial_bloat_done = true;
+                    if let Ok(mut guard) = state.lock() {
+                        guard.bloat_scanning = true;
+                    }
+                    let entries = dev::scan_disk_bloat();
+                    if let Ok(mut guard) = state.lock() {
+                        guard.bloat_entries = entries;
+                        guard.bloat_scanning = false;
+                    }
+                }
+
                 let _ = rx.recv_timeout(Duration::from_millis(250));
             }
         });
 
-        self.refresh_tx = Some(tx);
+        self.cmd_tx = Some(tx);
         self.worker = Some(handle);
     }
 
     pub fn force_refresh_slow(&mut self) {
-        if let Some(tx) = &self.refresh_tx {
-            let _ = tx.send(());
+        if let Some(tx) = &self.cmd_tx {
+            let _ = tx.send(WorkerCmd::RefreshSlow);
+        }
+    }
+
+    pub fn trigger_bloat_scan(&mut self) {
+        if let Some(tx) = &self.cmd_tx {
+            let _ = tx.send(WorkerCmd::ScanBloat);
         }
     }
 
     /// Synchronous full sample for one-shot CLI modes (--json / --statusline).
     pub fn sample_sync(&mut self) -> Snapshot {
         let ollama = ollama::OllamaCollector::new(self.ollama_url.clone()).collect();
+        let listening_ports = dev::collect_listening_ports();
         let ai_usage = if self.enable_ai {
             ai_usage::AiUsageCollector::new().collect()
         } else {
@@ -126,6 +175,7 @@ impl TelemetryEngine {
         };
         if let Ok(mut guard) = self.slow_state.lock() {
             guard.ollama = ollama;
+            guard.listening_ports = listening_ports;
             guard.ai_usage = ai_usage;
         }
         self.sample()
@@ -143,12 +193,21 @@ impl TelemetryEngine {
         let disks = self.disk.collect_mounts();
         let disk_io = self.disk.collect_io();
         let network = self.net.collect();
+        let oom_kills = dev::collect_oom_kills();
         let (processes, process_groups) = self.process.collect();
 
-        let (ollama, ai_usage) = self
+        let (ollama, ai_usage, listening_ports, bloat_entries, bloat_scanning) = self
             .slow_state
             .lock()
-            .map(|g| (g.ollama.clone(), g.ai_usage.clone()))
+            .map(|g| {
+                (
+                    g.ollama.clone(),
+                    g.ai_usage.clone(),
+                    g.listening_ports.clone(),
+                    g.bloat_entries.clone(),
+                    g.bloat_scanning,
+                )
+            })
             .unwrap_or_default();
 
         if gpu.unified_memory && gpu.vram_used_bytes.is_none() && ollama.total_vram_bytes > 0 {
@@ -167,6 +226,10 @@ impl TelemetryEngine {
             disks,
             disk_io,
             network,
+            listening_ports,
+            bloat_entries,
+            bloat_scanning,
+            oom_kills,
             processes,
             process_groups,
             ollama,
@@ -178,8 +241,8 @@ impl TelemetryEngine {
 impl Drop for TelemetryEngine {
     fn drop(&mut self) {
         self.stop_flag.store(true, Ordering::Relaxed);
-        if let Some(tx) = self.refresh_tx.take() {
-            let _ = tx.send(());
+        if let Some(tx) = self.cmd_tx.take() {
+            let _ = tx.send(WorkerCmd::RefreshSlow);
         }
         if let Some(handle) = self.worker.take() {
             let _ = handle.join();

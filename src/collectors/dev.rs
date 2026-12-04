@@ -1,0 +1,248 @@
+use crate::model::{BloatEntry, ListeningPort};
+use std::collections::HashMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+/// Collects TCP/TCP6 listening sockets from /proc/net/tcp{,6} and maps them to PIDs via /proc/<pid>/fd.
+pub fn collect_listening_ports() -> Vec<ListeningPort> {
+    let mut ports = Vec::new();
+    let mut inode_to_port: HashMap<u64, (&'static str, String, u16)> = HashMap::new();
+
+    for (proto, path) in [("tcp", "/proc/net/tcp"), ("tcp6", "/proc/net/tcp6")] {
+        let Ok(content) = fs::read_to_string(path) else {
+            continue;
+        };
+        for line in content.lines().skip(1) {
+            let cols: Vec<&str> = line.split_whitespace().collect();
+            if cols.len() < 10 {
+                continue;
+            }
+            // st == "0A" means TCP_LISTEN
+            if cols[3] != "0A" {
+                continue;
+            }
+            let Some((bind, port)) = parse_hex_addr_port(cols[1], proto == "tcp6") else {
+                continue;
+            };
+            let Ok(inode) = cols[9].parse::<u64>() else {
+                continue;
+            };
+            if inode > 0 {
+                inode_to_port.insert(inode, (proto, bind, port));
+            }
+        }
+    }
+
+    if inode_to_port.is_empty() {
+        return ports;
+    }
+
+    let mut matched: HashMap<(String, u16, String), (Option<i32>, String)> = HashMap::new();
+    if let Ok(entries) = fs::read_dir("/proc") {
+        for entry in entries.flatten() {
+            let Some(pid) = entry
+                .file_name()
+                .to_str()
+                .and_then(|s| s.parse::<i32>().ok())
+            else {
+                continue;
+            };
+            let fd_dir = entry.path().join("fd");
+            let Ok(fds) = fs::read_dir(&fd_dir) else {
+                continue;
+            };
+            let mut proc_name: Option<String> = None;
+            for fd in fds.flatten() {
+                let Ok(target) = fs::read_link(fd.path()) else {
+                    continue;
+                };
+                let Some(t_str) = target.to_str() else {
+                    continue;
+                };
+                if let Some(rest) = t_str.strip_prefix("socket:[") {
+                    if let Some(inode_str) = rest.strip_suffix(']') {
+                        if let Ok(inode) = inode_str.parse::<u64>() {
+                            if let Some((proto, bind, port)) = inode_to_port.get(&inode) {
+                                let name = proc_name.get_or_insert_with(|| {
+                                    fs::read_to_string(entry.path().join("comm"))
+                                        .map(|s| s.trim().to_string())
+                                        .unwrap_or_else(|_| format!("pid:{pid}"))
+                                });
+                                matched.insert(
+                                    (proto.to_string(), *port, bind.clone()),
+                                    (Some(pid), name.clone()),
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    for ((proto, port, bind), (pid, process_name)) in matched {
+        ports.push(ListeningPort {
+            proto,
+            port,
+            bind,
+            pid,
+            process_name,
+        });
+    }
+    // Include unmatched listening sockets (e.g. root-owned without fd read permission)
+    for (proto, bind, port) in inode_to_port.into_values() {
+        let key = (proto.to_string(), port, bind.clone());
+        if !ports
+            .iter()
+            .any(|p| p.proto == key.0 && p.port == key.1 && p.bind == key.2)
+        {
+            ports.push(ListeningPort {
+                proto: key.0,
+                port: key.1,
+                bind: key.2,
+                pid: None,
+                process_name: "-".to_string(),
+            });
+        }
+    }
+
+    ports.sort_by_key(|p| (p.port, p.proto.clone()));
+    ports
+}
+
+fn parse_hex_addr_port(hex: &str, is_v6: bool) -> Option<(String, u16)> {
+    let (addr_hex, port_hex) = hex.split_once(':')?;
+    let port = u16::from_str_radix(port_hex, 16).ok()?;
+    let bind = if is_v6 {
+        if addr_hex == "00000000000000000000000000000000" {
+            "::".to_string()
+        } else if addr_hex == "00000000000000000000000001000000" {
+            "::1".to_string()
+        } else {
+            "ipv6".to_string()
+        }
+    } else if addr_hex == "00000000" {
+        "0.0.0.0".to_string()
+    } else if addr_hex == "0100007F" {
+        "127.0.0.1".to_string()
+    } else {
+        "ipv4".to_string()
+    };
+    Some((bind, port))
+}
+
+/// Reads total OOM kill count from /proc/vmstat.
+pub fn collect_oom_kills() -> u64 {
+    let Ok(content) = fs::read_to_string("/proc/vmstat") else {
+        return 0;
+    };
+    for line in content.lines() {
+        if let Some(rest) = line.strip_prefix("oom_kill ") {
+            if let Ok(v) = rest.trim().parse::<u64>() {
+                return v;
+            }
+        }
+    }
+    0
+}
+
+/// Scans common developer cache/model bloat directories asynchronously in background.
+pub fn scan_disk_bloat() -> Vec<BloatEntry> {
+    let home = std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("/root"));
+
+    let mut candidates: Vec<(String, PathBuf)> = vec![
+        ("Ollama Models (~/.ollama)".into(), home.join(".ollama/models")),
+        ("Ollama System Models".into(), PathBuf::from("/usr/share/ollama/.ollama/models")),
+        ("Docker Data (/var/lib/docker)".into(), PathBuf::from("/var/lib/docker")),
+        ("HuggingFace Cache".into(), home.join(".cache/huggingface")),
+        ("Cargo Cache (~/.cargo)".into(), home.join(".cargo")),
+        ("Pip Cache".into(), home.join(".cache/pip")),
+        ("npm Cache".into(), home.join(".npm")),
+        ("pnpm Store".into(), home.join(".local/share/pnpm/store")),
+        ("Playwright Browsers".into(), home.join(".cache/ms-playwright")),
+    ];
+
+    if let Ok(ollama_dir) = std::env::var("OLLAMA_MODELS") {
+        if !ollama_dir.trim().is_empty() {
+            candidates.insert(0, ("Ollama Models ($OLLAMA_MODELS)".into(), PathBuf::from(ollama_dir)));
+        }
+    }
+    if let Ok(hf_home) = std::env::var("HF_HOME") {
+        if !hf_home.trim().is_empty() {
+            candidates.push(("HuggingFace ($HF_HOME)".into(), PathBuf::from(hf_home)));
+        }
+    }
+
+    let mut entries = Vec::new();
+    let mut seen_canon = std::collections::HashSet::new();
+
+    for (label, path) in candidates {
+        if !path.exists() {
+            continue;
+        }
+        let canon = fs::canonicalize(&path).unwrap_or_else(|_| path.clone());
+        if !seen_canon.insert(canon) {
+            continue;
+        }
+        let size_bytes = dir_size(&path, 6);
+        if size_bytes > 0 {
+            entries.push(BloatEntry {
+                label,
+                path: path.display().to_string(),
+                size_bytes,
+            });
+        }
+    }
+
+    entries.sort_by(|a, b| b.size_bytes.cmp(&a.size_bytes));
+    entries
+}
+
+fn dir_size(path: &Path, max_depth: usize) -> u64 {
+    if max_depth == 0 {
+        return 0;
+    }
+    let Ok(meta) = fs::symlink_metadata(path) else {
+        return 0;
+    };
+    if meta.file_type().is_symlink() {
+        return 0;
+    }
+    if meta.is_file() {
+        return meta.len();
+    }
+    if !meta.is_dir() {
+        return 0;
+    }
+    let mut total = 0u64;
+    let Ok(entries) = fs::read_dir(path) else {
+        return 0;
+    };
+    for entry in entries.flatten() {
+        total = total.saturating_add(dir_size(&entry.path(), max_depth - 1));
+    }
+    total
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_proc_net_hex_addr_port() {
+        assert_eq!(
+            parse_hex_addr_port("0100007F:2CB2", false),
+            Some(("127.0.0.1".to_string(), 11442))
+        );
+        assert_eq!(
+            parse_hex_addr_port("00000000:1927", false),
+            Some(("0.0.0.0".to_string(), 6439))
+        );
+        assert_eq!(
+            parse_hex_addr_port("00000000000000000000000000000000:2CB2", true),
+            Some(("::".to_string(), 11442))
+        );
+    }
+}
