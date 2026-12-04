@@ -116,7 +116,11 @@ impl DiskCollector {
 }
 
 fn is_primary_block_device(dev: &str) -> bool {
-    if dev.starts_with("loop") || dev.starts_with("ram") || dev.starts_with("zram") || dev.starts_with("dm-") {
+    if dev.starts_with("loop")
+        || dev.starts_with("ram")
+        || dev.starts_with("zram")
+        || dev.starts_with("dm-")
+    {
         return false;
     }
     if dev.starts_with("nvme") {
@@ -129,7 +133,11 @@ fn is_primary_block_device(dev: &str) -> bool {
     }
     if dev.starts_with("sd") || dev.starts_with("vd") {
         // Keep sda, skip sda1
-        return !dev.chars().last().map(|c| c.is_ascii_digit()).unwrap_or(false);
+        return !dev
+            .chars()
+            .last()
+            .map(|c| c.is_ascii_digit())
+            .unwrap_or(false);
     }
     false
 }
@@ -142,10 +150,14 @@ fn statvfs_mount(device: &str, mount_point: &str, fs_type: &str) -> Option<DiskM
         return None;
     }
     let st = unsafe { stat.assume_init() };
-    let frsize = if st.f_frsize > 0 { st.f_frsize } else { st.f_bsize } as u64;
-    let total_bytes = (st.f_blocks as u64).saturating_mul(frsize);
-    let free_bytes = (st.f_bfree as u64).saturating_mul(frsize);
-    let available_bytes = (st.f_bavail as u64).saturating_mul(frsize);
+    let frsize = if st.f_frsize > 0 {
+        st.f_frsize
+    } else {
+        st.f_bsize
+    };
+    let total_bytes = st.f_blocks.saturating_mul(frsize);
+    let free_bytes = st.f_bfree.saturating_mul(frsize);
+    let available_bytes = st.f_bavail.saturating_mul(frsize);
     let used_bytes = total_bytes.saturating_sub(free_bytes);
     let used_pct = if total_bytes > 0 {
         (used_bytes as f64) / (total_bytes as f64) * 100.0
@@ -153,7 +165,7 @@ fn statvfs_mount(device: &str, mount_point: &str, fs_type: &str) -> Option<DiskM
         0.0
     };
     let inode_used_pct = if st.f_files > 0 {
-        let used_inodes = (st.f_files as u64).saturating_sub(st.f_ffree as u64);
+        let used_inodes = st.f_files.saturating_sub(st.f_ffree);
         (used_inodes as f64) / (st.f_files as f64) * 100.0
     } else {
         0.0

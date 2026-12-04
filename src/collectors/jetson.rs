@@ -192,9 +192,10 @@ impl HardwareCollector {
             .and_then(|d| read_f64(&d.join("pwm1")))
             .map(|v| (v / 255.0 * 100.0).clamp(0.0, 100.0));
 
-        let rpm = self.pwm_tach_dir.as_ref().and_then(|d| {
-            read_u64(&d.join("rpm")).or_else(|| read_u64(&d.join("fan1_input")))
-        });
+        let rpm = self
+            .pwm_tach_dir
+            .as_ref()
+            .and_then(|d| read_u64(&d.join("rpm")).or_else(|| read_u64(&d.join("fan1_input"))));
 
         FanInfo {
             available: pwm_pct.is_some() || rpm.is_some(),
@@ -285,7 +286,10 @@ fn query_nvidia_smi() -> Option<GpuInfo> {
     if !out.status.success() {
         return None;
     }
-    let line = String::from_utf8_lossy(&out.stdout).lines().next()?.to_string();
+    let line = String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .next()?
+        .to_string();
     let parts: Vec<&str> = line.split(',').map(|s| s.trim()).collect();
     if parts.len() < 5 {
         return None;

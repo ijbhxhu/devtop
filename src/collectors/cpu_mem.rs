@@ -201,9 +201,15 @@ fn read_l4t_version() -> Option<String> {
     let mut rev_major = None;
     let mut rev_minor = None;
     for token in first.split(|c: char| c == ',' || c.is_whitespace()) {
-        if token.starts_with('R') && token[1..].chars().all(|c| c.is_ascii_digit()) && token.len() > 1 {
+        if token.starts_with('R')
+            && token[1..].chars().all(|c| c.is_ascii_digit())
+            && token.len() > 1
+        {
             rev_major = Some(token.to_string());
-        } else if rev_major.is_some() && token.contains('.') && token.chars().all(|c| c.is_ascii_digit() || c == '.') {
+        } else if rev_major.is_some()
+            && token.contains('.')
+            && token.chars().all(|c| c.is_ascii_digit() || c == '.')
+        {
             rev_minor = Some(token.to_string());
             break;
         }

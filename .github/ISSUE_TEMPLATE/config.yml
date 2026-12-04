@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Usage & Keybindings Documentation
+    url: https://github.com/ijbhxhu/devtop/blob/main/README.md
+    about: Check CLI flags and keybindings before opening a question.

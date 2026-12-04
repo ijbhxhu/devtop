@@ -15,7 +15,11 @@ impl ProcessCollector {
         let clk_tck = unsafe { libc::sysconf(libc::_SC_CLK_TCK) };
         let clk_tck = if clk_tck > 0 { clk_tck as f64 } else { 100.0 };
         let page_size = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
-        let page_size = if page_size > 0 { page_size as u64 } else { 4096 };
+        let page_size = if page_size > 0 {
+            page_size as u64
+        } else {
+            4096
+        };
 
         let mut s = Self {
             prev_ticks: HashMap::new(),
@@ -101,13 +105,15 @@ impl ProcessCollector {
         // Build semantic developer workload groups
         let mut group_map: HashMap<String, ProcessGroup> = HashMap::new();
         for p in &procs {
-            let entry = group_map.entry(p.group.clone()).or_insert_with(|| ProcessGroup {
-                name: p.group.clone(),
-                count: 0,
-                cpu_pct: 0.0,
-                mem_bytes: 0,
-                sample_cmd: p.name.clone(),
-            });
+            let entry = group_map
+                .entry(p.group.clone())
+                .or_insert_with(|| ProcessGroup {
+                    name: p.group.clone(),
+                    count: 0,
+                    cpu_pct: 0.0,
+                    mem_bytes: 0,
+                    sample_cmd: p.name.clone(),
+                });
             entry.count += 1;
             entry.cpu_pct += p.cpu_pct;
             entry.mem_bytes = entry.mem_bytes.saturating_add(p.mem_bytes);
@@ -155,19 +161,41 @@ pub fn classify_dev_group(name: &str, cmdline: &str) -> &'static str {
     let n = name.to_lowercase();
     let c = cmdline.to_lowercase();
 
-    if n.contains("ollama") || n.contains("llama-server") || c.contains("ollama") || c.contains("vllm") {
+    if n.contains("ollama")
+        || n.contains("llama-server")
+        || c.contains("ollama")
+        || c.contains("vllm")
+    {
         "Ollama / Local LLM"
     } else if n.contains("docker") || n.contains("containerd") || n.contains("runc") {
         "Docker / Containers"
-    } else if c.contains("agent.listener") || c.contains("agent.worker") || c.contains("actions.runner") {
+    } else if c.contains("agent.listener")
+        || c.contains("agent.worker")
+        || c.contains("actions.runner")
+    {
         "CI / Build Agent"
-    } else if n.contains("postgres") || n.contains("redis") || n.contains("mysql") || n.contains("mongod") {
+    } else if n.contains("postgres")
+        || n.contains("redis")
+        || n.contains("mysql")
+        || n.contains("mongod")
+    {
         "Databases / Cache"
-    } else if n == "node" || n.contains("npm") || n.contains("pnpm") || n.contains("vite") || n.contains("claude") || n.contains("codex") {
+    } else if n == "node"
+        || n.contains("npm")
+        || n.contains("pnpm")
+        || n.contains("vite")
+        || n.contains("claude")
+        || n.contains("codex")
+    {
         "Node / AI CLI"
     } else if n.starts_with("python") || n.contains("uvicorn") || n.contains("pytest") {
         "Python / ML"
-    } else if n.contains("rustc") || n.contains("cargo") || n.contains("gcc") || n.contains("clang") || n.contains("dotnet") {
+    } else if n.contains("rustc")
+        || n.contains("cargo")
+        || n.contains("gcc")
+        || n.contains("clang")
+        || n.contains("dotnet")
+    {
         "Build / Compilers"
     } else {
         "System / Other"
@@ -180,7 +208,8 @@ mod tests {
 
     #[test]
     fn parses_proc_stat_with_spaces_in_comm() {
-        let sample = "1234 (my proc (1)) S 1 2 3 4 5 6 7 8 9 10 150 50 0 0 20 0 1 0 999 10000 512 0";
+        let sample =
+            "1234 (my proc (1)) S 1 2 3 4 5 6 7 8 9 10 150 50 0 0 20 0 1 0 999 10000 512 0";
         let (comm, state, utime, stime, rss) = parse_proc_stat(sample).unwrap();
         assert_eq!(comm, "my proc (1)");
         assert_eq!(state, "S");
@@ -191,8 +220,17 @@ mod tests {
 
     #[test]
     fn classifies_dev_workloads() {
-        assert_eq!(classify_dev_group("llama-server", "/usr/local/lib/ollama/llama-server"), "Ollama / Local LLM");
-        assert_eq!(classify_dev_group("node", "node Tools/DocGen/run.mjs"), "Node / AI CLI");
-        assert_eq!(classify_dev_group("postgres", "postgres: writer"), "Databases / Cache");
+        assert_eq!(
+            classify_dev_group("llama-server", "/usr/local/lib/ollama/llama-server"),
+            "Ollama / Local LLM"
+        );
+        assert_eq!(
+            classify_dev_group("node", "node Tools/DocGen/run.mjs"),
+            "Node / AI CLI"
+        );
+        assert_eq!(
+            classify_dev_group("postgres", "postgres: writer"),
+            "Databases / Cache"
+        );
     }
 }

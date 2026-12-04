@@ -1,5 +1,7 @@
 # devtop
 
+**English** | [繁體中文](README.zh-TW.md) | [简体中文](README.zh-CN.md) | [日本語](README.ja.md) | [한국어](README.ko.md)
+
 **devtop** is a fault-tolerant, zero-daemon, AI-native system cockpit written in Rust for Linux and NVIDIA Jetson software engineers.
 
 Built as a modern, crash-proof alternative to `jtop`, `devtop` brings together hardware health, storage space, local LLM runtimes (Ollama), and AI coding assistant usage (Claude Code, Codex/ChatGPT, Grok) in a single lightweight binary.
@@ -7,14 +9,14 @@ Built as a modern, crash-proof alternative to `jtop`, `devtop` brings together h
 ## Key Features
 
 - **Crash-Proof by Design**: Reads Linux `/sys` and `/proc` directly with strict fault isolation—short-lived CI/Docker/Node PIDs (`ENOENT`/`ESRCH`) and power-gated thermal zones never crash the monitor.
-- **NVIDIA Jetson + General GPU Support**: First-class support for Jetson AGX Orin (`tegra-sysfs` GPU load/freq, unified memory, `thermal_zone*`, INA3221 power rails, `pwmfan`/`pwm_tach`) without requiring `sudo`, plus automatic `nvidia-smi` fallback for discrete GPUs.
+- **NVIDIA Jetson + General GPU Support**: First-class support for Jetson AGX Orin (`tegra-sysfs` GPU load/freq, unified memory, `thermal_zone*`, INA3221 power rails, `pwmfan`/`pwm_tach`, `nvpmodel`) without requiring `sudo`, plus automatic `nvidia-smi` fallback for discrete GPUs.
 - **Engineer-Focused Storage, Network, Ports & Bloat**: Mounted filesystem usage, inode usage, live block I/O (MB/s), network RX/TX throughput (MB/s), TCP listening port-to-PID mapping, async disk bloat radar (`[d]`), OOM kill alerts, and semantic developer workload grouping.
 - **Local AI Visibility (Ollama)**: Live `/api/ps` and `/api/tags` polling showing loaded models, VRAM footprint, context length, and TTL countdown alongside unified memory.
 - **AI Coding Usage Tracking**:
   - **Claude Code**: Zero-auth local incremental scan of `~/.claude/projects/**/*.jsonl` (5h / 24h / 30d tokens & estimated cost).
   - **Codex / ChatGPT CLI**: Zero-auth local scan of `~/.codex/sessions/**/*.jsonl` (follows symlinks).
   - **Grok (xAI)**: Auto-detects `~/.grok/logs/unified.jsonl` and optionally queries xAI Management API prepaid balance when `XAI_MANAGEMENT_KEY` and `XAI_TEAM_ID` are set.
-- **Multiple Output Modes**: Interactive TUI (default), `--json` snapshot (for scripting or future Web UI), and `--statusline` (for `tmux` / `zsh`).
+- **Multiple Output Modes**: Interactive TUI (default), `--json` snapshot, and `--statusline` (for `tmux` / `zsh`).
 
 ## Build & Run
 

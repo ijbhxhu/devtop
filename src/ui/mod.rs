@@ -137,7 +137,8 @@ impl AppState {
         if self.gpu_history.len() >= 80 {
             self.gpu_history.pop_front();
         }
-        self.cpu_history.push_back(snap.cpu.total_pct.round() as u64);
+        self.cpu_history
+            .push_back(snap.cpu.total_pct.round() as u64);
         self.gpu_history
             .push_back(snap.gpu.utilization_pct.round() as u64);
         self.snapshot = snap;
@@ -200,7 +201,10 @@ pub fn run_tui(mut engine: TelemetryEngine, interval_ms: u64) -> io::Result<()> 
                 }
 
                 if app.show_help {
-                    if matches!(key.code, KeyCode::Char('?') | KeyCode::Esc | KeyCode::Char('q')) {
+                    if matches!(
+                        key.code,
+                        KeyCode::Char('?') | KeyCode::Esc | KeyCode::Char('q')
+                    ) {
                         app.show_help = false;
                     }
                     continue;

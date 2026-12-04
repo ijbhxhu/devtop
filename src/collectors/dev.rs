@@ -153,20 +153,38 @@ pub fn scan_disk_bloat() -> Vec<BloatEntry> {
         .unwrap_or_else(|| PathBuf::from("/root"));
 
     let mut candidates: Vec<(String, PathBuf)> = vec![
-        ("Ollama Models (~/.ollama)".into(), home.join(".ollama/models")),
-        ("Ollama System Models".into(), PathBuf::from("/usr/share/ollama/.ollama/models")),
-        ("Docker Data (/var/lib/docker)".into(), PathBuf::from("/var/lib/docker")),
+        (
+            "Ollama Models (~/.ollama)".into(),
+            home.join(".ollama/models"),
+        ),
+        (
+            "Ollama System Models".into(),
+            PathBuf::from("/usr/share/ollama/.ollama/models"),
+        ),
+        (
+            "Docker Data (/var/lib/docker)".into(),
+            PathBuf::from("/var/lib/docker"),
+        ),
         ("HuggingFace Cache".into(), home.join(".cache/huggingface")),
         ("Cargo Cache (~/.cargo)".into(), home.join(".cargo")),
         ("Pip Cache".into(), home.join(".cache/pip")),
         ("npm Cache".into(), home.join(".npm")),
         ("pnpm Store".into(), home.join(".local/share/pnpm/store")),
-        ("Playwright Browsers".into(), home.join(".cache/ms-playwright")),
+        (
+            "Playwright Browsers".into(),
+            home.join(".cache/ms-playwright"),
+        ),
     ];
 
     if let Ok(ollama_dir) = std::env::var("OLLAMA_MODELS") {
         if !ollama_dir.trim().is_empty() {
-            candidates.insert(0, ("Ollama Models ($OLLAMA_MODELS)".into(), PathBuf::from(ollama_dir)));
+            candidates.insert(
+                0,
+                (
+                    "Ollama Models ($OLLAMA_MODELS)".into(),
+                    PathBuf::from(ollama_dir),
+                ),
+            );
         }
     }
     if let Ok(hf_home) = std::env::var("HF_HOME") {

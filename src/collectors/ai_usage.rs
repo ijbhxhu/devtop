@@ -96,15 +96,19 @@ impl AiUsageCollector {
                         if !line.contains("\"usage\"") {
                             continue;
                         }
-                        if let Some((msg_id, ts, model, inp, out, cache_w, cache_r)) =
-                            parse_claude_line(&line)
-                        {
+                        if let Some(parsed) = parse_claude_line(&line) {
                             let ev = CachedEvent {
-                                ts,
-                                tokens: inp + out + cache_w + cache_r,
-                                cost_usd: estimate_claude_cost(&model, inp, out, cache_w, cache_r),
+                                ts: parsed.ts,
+                                tokens: parsed.inp + parsed.out + parsed.cache_w + parsed.cache_r,
+                                cost_usd: estimate_claude_cost(
+                                    &parsed.model,
+                                    parsed.inp,
+                                    parsed.out,
+                                    parsed.cache_w,
+                                    parsed.cache_r,
+                                ),
                             };
-                            if let Some(id) = msg_id {
+                            if let Some(id) = parsed.msg_id {
                                 seen_msg_ids.insert(id, ev);
                             } else {
                                 anon_events.push(ev);
@@ -112,10 +116,7 @@ impl AiUsageCollector {
                         }
                     }
                 }
-                seen_msg_ids
-                    .into_values()
-                    .chain(anon_events)
-                    .collect()
+                seen_msg_ids.into_values().chain(anon_events).collect()
             });
 
             let mut file_has_24h = false;
@@ -456,10 +457,22 @@ fn file_modified_within(path: &Path, window: ChronoDuration) -> bool {
     dt >= Utc::now() - window
 }
 
-fn parse_claude_line(line: &str) -> Option<(Option<String>, DateTime<Utc>, String, u64, u64, u64, u64)> {
+struct ParsedClaudeLine {
+    msg_id: Option<String>,
+    ts: DateTime<Utc>,
+    model: String,
+    inp: u64,
+    out: u64,
+    cache_w: u64,
+    cache_r: u64,
+}
+
+fn parse_claude_line(line: &str) -> Option<ParsedClaudeLine> {
     let v: Value = serde_json::from_str(line).ok()?;
     let ts_str = v.get("timestamp")?.as_str()?;
-    let ts = DateTime::parse_from_rfc3339(ts_str).ok()?.with_timezone(&Utc);
+    let ts = DateTime::parse_from_rfc3339(ts_str)
+        .ok()?
+        .with_timezone(&Utc);
     let msg = v.get("message")?;
     let usage = msg.get("usage")?;
     let model = msg
@@ -467,9 +480,18 @@ fn parse_claude_line(line: &str) -> Option<(Option<String>, DateTime<Utc>, Strin
         .and_then(|m| m.as_str())
         .unwrap_or("claude-sonnet")
         .to_string();
-    let msg_id = msg.get("id").and_then(|i| i.as_str()).map(|s| s.to_string());
-    let inp = usage.get("input_tokens").and_then(|x| x.as_u64()).unwrap_or(0);
-    let out = usage.get("output_tokens").and_then(|x| x.as_u64()).unwrap_or(0);
+    let msg_id = msg
+        .get("id")
+        .and_then(|i| i.as_str())
+        .map(|s| s.to_string());
+    let inp = usage
+        .get("input_tokens")
+        .and_then(|x| x.as_u64())
+        .unwrap_or(0);
+    let out = usage
+        .get("output_tokens")
+        .and_then(|x| x.as_u64())
+        .unwrap_or(0);
     let cache_w = usage
         .get("cache_creation_input_tokens")
         .and_then(|x| x.as_u64())
@@ -478,7 +500,15 @@ fn parse_claude_line(line: &str) -> Option<(Option<String>, DateTime<Utc>, Strin
         .get("cache_read_input_tokens")
         .and_then(|x| x.as_u64())
         .unwrap_or(0);
-    Some((msg_id, ts, model, inp, out, cache_w, cache_r))
+    Some(ParsedClaudeLine {
+        msg_id,
+        ts,
+        model,
+        inp,
+        out,
+        cache_w,
+        cache_r,
+    })
 }
 
 fn parse_codex_line(line: &str) -> Option<(DateTime<Utc>, u64, u64, u64, u64)> {
@@ -488,14 +518,22 @@ fn parse_codex_line(line: &str) -> Option<(DateTime<Utc>, u64, u64, u64, u64)> {
         return None;
     }
     let ts_str = v.get("timestamp")?.as_str()?;
-    let ts = DateTime::parse_from_rfc3339(ts_str).ok()?.with_timezone(&Utc);
+    let ts = DateTime::parse_from_rfc3339(ts_str)
+        .ok()?
+        .with_timezone(&Utc);
     let tot = payload.pointer("/info/total_token_usage")?;
-    let inp = tot.get("input_tokens").and_then(|x| x.as_u64()).unwrap_or(0);
+    let inp = tot
+        .get("input_tokens")
+        .and_then(|x| x.as_u64())
+        .unwrap_or(0);
     let cached = tot
         .get("cached_input_tokens")
         .and_then(|x| x.as_u64())
         .unwrap_or(0);
-    let out = tot.get("output_tokens").and_then(|x| x.as_u64()).unwrap_or(0);
+    let out = tot
+        .get("output_tokens")
+        .and_then(|x| x.as_u64())
+        .unwrap_or(0);
     let all = tot
         .get("total_tokens")
         .and_then(|x| x.as_u64())
@@ -506,7 +544,9 @@ fn parse_codex_line(line: &str) -> Option<(DateTime<Utc>, u64, u64, u64, u64)> {
 fn parse_grok_line(line: &str) -> Option<(DateTime<Utc>, u64, u64, u64)> {
     let v: Value = serde_json::from_str(line).ok()?;
     let ts_str = v.get("timestamp").or_else(|| v.get("ts"))?.as_str()?;
-    let ts = DateTime::parse_from_rfc3339(ts_str).ok()?.with_timezone(&Utc);
+    let ts = DateTime::parse_from_rfc3339(ts_str)
+        .ok()?
+        .with_timezone(&Utc);
     let inp = v.get("prompt_tokens").and_then(|x| x.as_u64()).unwrap_or(0);
     let cached = v
         .get("cached_prompt_tokens")
@@ -553,10 +593,13 @@ mod tests {
     #[test]
     fn parses_claude_usage_jsonl() {
         let line = r#"{"type":"assistant","timestamp":"2026-12-03T00:00:00Z","message":{"id":"msg_1","model":"claude-sonnet-5-5","usage":{"input_tokens":100,"cache_creation_input_tokens":500,"cache_read_input_tokens":200,"output_tokens":50}}}"#;
-        let (id, _ts, model, inp, out, cw, cr) = parse_claude_line(line).unwrap();
-        assert_eq!(id.as_deref(), Some("msg_1"));
-        assert_eq!(model, "claude-sonnet-5-5");
-        assert_eq!((inp, out, cw, cr), (100, 50, 500, 200));
+        let parsed = parse_claude_line(line).unwrap();
+        assert_eq!(parsed.msg_id.as_deref(), Some("msg_1"));
+        assert_eq!(parsed.model, "claude-sonnet-5-5");
+        assert_eq!(
+            (parsed.inp, parsed.out, parsed.cache_w, parsed.cache_r),
+            (100, 50, 500, 200)
+        );
     }
 
     #[test]
