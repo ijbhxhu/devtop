@@ -241,11 +241,14 @@ fn draw_overview(f: &mut Frame, area: Rect, app: &AppState, pal: &Palette) {
     let rows = Layout::default()
         .direction(Direction::Vertical)
         .constraints([
-            Constraint::Length(6), // Top KPI strip: CPU+Cores | Dual-Layer Mem | Power/Thermal/Fan
+            Constraint::Length(1),  // Smart Auto-Diagnosis bar
+            Constraint::Length(6),  // Top KPI strip: CPU+Cores | Dual-Layer Mem | Power/Thermal/Fan
             Constraint::Length(19), // Mid 2-col: Large GPU + Storage | Ollama + AI Usage
-            Constraint::Min(6),    // Bottom Dev Processes
+            Constraint::Min(6),     // Bottom Dev Processes
         ])
         .split(area);
+
+    draw_diagnosis_bar(f, rows[0], app, pal);
 
     let kpi_cols = Layout::default()
         .direction(Direction::Horizontal)
@@ -254,7 +257,7 @@ fn draw_overview(f: &mut Frame, area: Rect, app: &AppState, pal: &Palette) {
             Constraint::Percentage(35),
             Constraint::Percentage(30),
         ])
-        .split(rows[0]);
+        .split(rows[1]);
 
     draw_cpu_card(f, kpi_cols[0], app, pal);
     draw_mem_card(f, kpi_cols[1], app, pal);
@@ -263,7 +266,7 @@ fn draw_overview(f: &mut Frame, area: Rect, app: &AppState, pal: &Palette) {
     let mid_cols = Layout::default()
         .direction(Direction::Horizontal)
         .constraints([Constraint::Percentage(52), Constraint::Percentage(48)])
-        .split(rows[1]);
+        .split(rows[2]);
 
     let left_stack = Layout::default()
         .direction(Direction::Vertical)
@@ -279,7 +282,119 @@ fn draw_overview(f: &mut Frame, area: Rect, app: &AppState, pal: &Palette) {
     draw_ollama_card(f, right_stack[0], app, pal);
     draw_ai_usage_card(f, right_stack[1], app, pal);
 
-    draw_process_table(f, rows[2], app, pal, false);
+    draw_process_table(f, rows[3], app, pal, false);
+}
+
+fn draw_diagnosis_bar(f: &mut Frame, area: Rect, app: &AppState, pal: &Palette) {
+    let snap = &app.snapshot;
+    let mem_pct = if snap.memory.total_bytes > 0 {
+        (snap.memory.used_bytes as f64) / (snap.memory.total_bytes as f64) * 100.0
+    } else {
+        0.0
+    };
+    const SIXTEEN_GIB: u64 = 16 * 1024 * 1024 * 1024;
+    const FOUR_GIB: u64 = 4 * 1024 * 1024 * 1024;
+    let low_cache = snap.memory.total_bytes >= SIXTEEN_GIB && snap.memory.cached_bytes < FOUR_GIB;
+    let full_disk = snap.disks.iter().find(|d| d.used_pct >= 85.0);
+    let max_temp = snap
+        .thermals
+        .iter()
+        .map(|t| t.temp_c)
+        .fold(0.0_f64, f64::max);
+
+    let (badge, bg, msg) = if snap.psi.io.some_avg10 >= 20.0 || snap.d_state_count >= 3 {
+        let who = if snap.d_state_names.is_empty() {
+            String::new()
+        } else {
+            format!(" ({})", snap.d_state_names.join(", "))
+        };
+        let hint = if low_cache && !snap.ollama.running.is_empty() {
+            " · low Page Cache -> press [4]->[u] to unload Ollama"
+        } else {
+            " · check disk saturation"
+        };
+        let sev_bg = if snap.psi.io.some_avg10 >= 40.0 || snap.d_state_count >= 5 {
+            pal.crit
+        } else {
+            pal.warn
+        };
+        (
+            " DIAG ",
+            sev_bg,
+            format!(
+                "I/O stall: IO-PSI {:.0}%, D:{}{who}{hint}",
+                snap.psi.io.some_avg10, snap.d_state_count
+            ),
+        )
+    } else if snap.psi.memory.some_avg10 >= 10.0 || mem_pct >= 88.0 {
+        let top = snap
+            .processes
+            .iter()
+            .max_by_key(|p| p.mem_bytes)
+            .map(|p| format!(" · top RAM: {} ({})", p.name, fmt_bytes(p.mem_bytes)))
+            .unwrap_or_default();
+        (
+            " DIAG ",
+            pal.crit,
+            format!(
+                "Memory pressure: used {mem_pct:.0}%, MEM-PSI {:.0}%{top}",
+                snap.psi.memory.some_avg10
+            ),
+        )
+    } else if low_cache && !snap.ollama.running.is_empty() {
+        (
+            " HINT ",
+            pal.warn,
+            format!(
+                "Page Cache low ({}) with {} Ollama model(s) loaded ({}) · press [4]->[u] to free RAM",
+                fmt_bytes(snap.memory.cached_bytes),
+                snap.ollama.running.len(),
+                fmt_bytes(snap.ollama.total_vram_bytes)
+            ),
+        )
+    } else if let Some(d) = full_disk {
+        (
+            " HINT ",
+            pal.warn,
+            format!(
+                "Disk {} is {:.0}% full ({} free) · press [5]->[d] to scan bloat",
+                d.mount_point,
+                d.used_pct,
+                fmt_bytes(d.available_bytes)
+            ),
+        )
+    } else if max_temp >= 80.0 {
+        (
+            " WARN ",
+            pal.crit,
+            format!("High thermal {max_temp:.0}°C · check fan speed / active workload"),
+        )
+    } else {
+        (
+            " OK ",
+            pal.ok,
+            format!(
+                "Healthy · IO-PSI {:.0}% · D:{} · Cache {} · Avail {}",
+                snap.psi.io.some_avg10,
+                snap.d_state_count,
+                fmt_bytes(snap.memory.cached_bytes),
+                fmt_bytes(snap.memory.available_bytes)
+            ),
+        )
+    };
+
+    let line = Line::from(vec![
+        Span::styled(
+            badge,
+            Style::default()
+                .fg(pal.badge_fg)
+                .bg(bg)
+                .add_modifier(Modifier::BOLD),
+        ),
+        Span::raw(" "),
+        Span::styled(msg, Style::default().fg(pal.text)),
+    ]);
+    f.render_widget(Paragraph::new(line), area);
 }
 
 fn draw_cpu_card(f: &mut Frame, area: Rect, app: &AppState, pal: &Palette) {

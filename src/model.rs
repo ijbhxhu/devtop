@@ -18,6 +18,7 @@ pub struct Snapshot {
     pub bloat_scanning: bool,
     pub oom_kills: u64,
     pub d_state_count: usize,
+    pub d_state_names: Vec<String>,
     pub psi: PsiInfo,
     pub docker_containers: Vec<DockerContainer>,
     pub processes: Vec<ProcessInfo>,

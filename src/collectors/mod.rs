@@ -227,6 +227,12 @@ impl TelemetryEngine {
         let psi = dev::collect_psi();
         let (processes, process_groups) = self.process.collect();
         let d_state_count = processes.iter().filter(|p| p.state == "D").count();
+        let d_state_names: Vec<String> = processes
+            .iter()
+            .filter(|p| p.state == "D")
+            .take(3)
+            .map(|p| p.name.clone())
+            .collect();
 
         let (ollama, ai_usage, listening_ports, bloat_entries, bloat_scanning, docker_containers) =
             self.slow_state
@@ -264,6 +270,7 @@ impl TelemetryEngine {
             bloat_scanning,
             oom_kills,
             d_state_count,
+            d_state_names,
             psi,
             docker_containers,
             processes,
