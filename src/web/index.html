@@ -151,9 +151,14 @@ async function poll() {
     document.getElementById('gpu-gov').textContent = `${d.gpu.governor||d.gpu.backend} · ${d.gpu.power_mode||'-'}`;
 
     document.getElementById('ol-status').textContent = d.ollama.online ? `${d.ollama.running.length} active / ${d.ollama.installed_count} installed` : 'OFFLINE';
-    fillTable(document.getElementById('ol-body'), (d.ollama.running||[]).map(m => [
+    const olRows = (d.ollama.running||[]).map(m => [
       [m.name, ''], [fmtB(m.size_vram_bytes), 'vram'], [m.context_length ? `${Math.round(m.context_length/1024)}k` : '-', 'muted']
+    ]).concat((d.local_ai_servers||[]).map(s => [
+      [`${s.runtime}${s.model_hint ? ' · ' + s.model_hint : ''}`, 'ok'],
+      [fmtB(s.mem_bytes), 'vram'],
+      [s.port ? `:${s.port}` : '-', 'muted']
     ]));
+    fillTable(document.getElementById('ol-body'), olRows);
 
     fillTable(document.getElementById('ai-body'), (d.ai_usage||[]).map(a => [
       [a.provider, a.available ? 'ok' : 'muted'],

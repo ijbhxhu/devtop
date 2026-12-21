@@ -1,4 +1,6 @@
-use crate::model::{BloatEntry, DockerContainer, ListeningPort, PsiInfo, PsiMetric};
+use crate::model::{
+    BloatEntry, DockerContainer, ListeningPort, LocalAiServer, ProcessInfo, PsiInfo, PsiMetric,
+};
 use serde::Deserialize;
 use std::collections::HashMap;
 use std::fs;
@@ -184,6 +186,91 @@ fn parse_psi_content(content: &str) -> PsiMetric {
         }
     }
     m
+}
+
+/// Detects standalone local AI inference servers (llama.cpp, whisper.cpp, vLLM, SGLang, TGI)
+/// from already-collected processes and listening ports without extra /proc scans.
+pub fn detect_local_ai_servers(
+    processes: &[ProcessInfo],
+    ports: &[ListeningPort],
+) -> Vec<LocalAiServer> {
+    let mut pid_to_port: HashMap<i32, u16> = HashMap::new();
+    for lp in ports {
+        if let Some(pid) = lp.pid {
+            pid_to_port.entry(pid).or_insert(lp.port);
+        }
+    }
+
+    let mut servers = Vec::new();
+    for p in processes {
+        let name_l = p.name.to_lowercase();
+        let cmd_l = p.cmdline.to_lowercase();
+
+        let runtime = if name_l.contains("whisper-server") || cmd_l.contains("whisper-server") {
+            "whisper.cpp"
+        } else if name_l.contains("llama-server") || cmd_l.contains("llama-server") {
+            if cmd_l.contains("/ollama/") {
+                continue; // Already surfaced under Ollama /api/ps
+            }
+            "llama.cpp"
+        } else if cmd_l.contains("vllm.entrypoints") || cmd_l.contains("vllm serve") {
+            "vLLM"
+        } else if cmd_l.contains("sglang.launch_server") {
+            "SGLang"
+        } else if name_l.contains("text-generation") || cmd_l.contains("text-generation-launcher") {
+            "TGI"
+        } else {
+            continue;
+        };
+
+        let model_hint = extract_model_arg(&p.cmdline);
+        let port = pid_to_port
+            .get(&p.pid)
+            .copied()
+            .or_else(|| extract_port_arg(&p.cmdline));
+
+        servers.push(LocalAiServer {
+            pid: p.pid,
+            runtime: runtime.to_string(),
+            name: p.name.clone(),
+            port,
+            cpu_pct: p.cpu_pct,
+            mem_bytes: p.mem_bytes,
+            state: p.state.clone(),
+            model_hint,
+        });
+    }
+
+    servers.sort_by_key(|s| std::cmp::Reverse(s.mem_bytes));
+    servers
+}
+
+fn extract_arg_value<'a>(cmdline: &'a str, flags: &[&str]) -> Option<&'a str> {
+    let mut parts = cmdline.split_whitespace();
+    while let Some(tok) = parts.next() {
+        for flag in flags {
+            if tok == *flag {
+                return parts.next();
+            }
+            if let Some(rest) = tok.strip_prefix(flag).and_then(|s| s.strip_prefix('=')) {
+                return Some(rest);
+            }
+        }
+    }
+    None
+}
+
+fn extract_model_arg(cmdline: &str) -> Option<String> {
+    let raw = extract_arg_value(cmdline, &["--model-path", "--model", "-m"])?;
+    let base = Path::new(raw)
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or(raw);
+    Some(base.to_string())
+}
+
+fn extract_port_arg(cmdline: &str) -> Option<u16> {
+    extract_arg_value(cmdline, &["--port"])?.parse::<u16>().ok()
 }
 
 /// Reads Linux inotify user watch and instance limits from /proc/sys/fs/inotify/.
@@ -419,5 +506,37 @@ mod tests {
         assert!((m.some_avg60 - 5.67).abs() < 1e-6);
         assert!((m.full_avg10 - 4.56).abs() < 1e-6);
         assert!((m.full_avg60 - 2.10).abs() < 1e-6);
+    }
+
+    #[test]
+    fn detects_local_ai_runtimes_and_model_hints() {
+        let procs = vec![
+            ProcessInfo {
+                pid: 1669,
+                name: "whisper-server".into(),
+                group: "System / Other".into(),
+                cpu_pct: 0.1,
+                mem_bytes: 128 * 1024 * 1024,
+                state: "S".into(),
+                cmdline:
+                    "/opt/whisper/whisper-server -m /mnt/ssd/models/ggml-small.bin --port 8080"
+                        .into(),
+            },
+            ProcessInfo {
+                pid: 9999,
+                name: "llama-server".into(),
+                group: "Ollama / Local LLM".into(),
+                cpu_pct: 0.0,
+                mem_bytes: 1024,
+                state: "S".into(),
+                cmdline: "/usr/local/lib/ollama/llama-server --model /mnt/ssd/blobs/sha256-abc"
+                    .into(),
+            },
+        ];
+        let detected = detect_local_ai_servers(&procs, &[]);
+        assert_eq!(detected.len(), 1);
+        assert_eq!(detected[0].runtime, "whisper.cpp");
+        assert_eq!(detected[0].port, Some(8080));
+        assert_eq!(detected[0].model_hint.as_deref(), Some("ggml-small.bin"));
     }
 }

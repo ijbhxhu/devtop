@@ -1187,7 +1187,11 @@ fn draw_storage_thermal_tab(f: &mut Frame, area: Rect, app: &AppState, pal: &Pal
 fn draw_ai_llm_tab(f: &mut Frame, area: Rect, app: &AppState, pal: &Palette) {
     let rows = Layout::default()
         .direction(Direction::Vertical)
-        .constraints([Constraint::Percentage(45), Constraint::Percentage(55)])
+        .constraints([
+            Constraint::Percentage(38),
+            Constraint::Percentage(24),
+            Constraint::Percentage(38),
+        ])
         .split(area);
 
     let ol = &app.snapshot.ollama;
@@ -1256,6 +1260,68 @@ fn draw_ai_llm_tab(f: &mut Frame, area: Rect, app: &AppState, pal: &Palette) {
     ));
     f.render_widget(o_table, rows[0]);
 
+    let s_header = Row::new(vec![
+        "Runtime",
+        "PID",
+        "Port",
+        "CPU %",
+        "Memory",
+        "Model / Binary",
+    ])
+    .style(Style::default().fg(pal.ok).add_modifier(Modifier::BOLD));
+    let s_rows: Vec<Row> = if app.snapshot.local_ai_servers.is_empty() {
+        vec![Row::new(vec![
+            Cell::from("-").style(Style::default().fg(pal.muted)),
+            Cell::from("-").style(Style::default().fg(pal.muted)),
+            Cell::from("-").style(Style::default().fg(pal.muted)),
+            Cell::from("-").style(Style::default().fg(pal.muted)),
+            Cell::from("-").style(Style::default().fg(pal.muted)),
+            Cell::from("No standalone llama.cpp / whisper.cpp / vLLM / SGLang / TGI detected")
+                .style(Style::default().fg(pal.muted)),
+        ])]
+    } else {
+        app.snapshot
+            .local_ai_servers
+            .iter()
+            .map(|s| {
+                let model = s.model_hint.clone().unwrap_or_else(|| s.name.clone());
+                Row::new(vec![
+                    Cell::from(s.runtime.clone()).style(Style::default().fg(pal.ok)),
+                    Cell::from(s.pid.to_string()),
+                    Cell::from(
+                        s.port
+                            .map(|p| format!(":{p}"))
+                            .unwrap_or_else(|| "-".into()),
+                    )
+                    .style(Style::default().fg(pal.accent)),
+                    Cell::from(format!("{:.1}%", s.cpu_pct)),
+                    Cell::from(fmt_bytes(s.mem_bytes)).style(Style::default().fg(pal.vram)),
+                    Cell::from(model).style(Style::default().fg(pal.text)),
+                ])
+            })
+            .collect()
+    };
+    let s_table = Table::new(
+        s_rows,
+        [
+            Constraint::Length(13),
+            Constraint::Length(8),
+            Constraint::Length(8),
+            Constraint::Length(8),
+            Constraint::Length(9),
+            Constraint::Min(22),
+        ],
+    )
+    .header(s_header)
+    .block(card(
+        format!(
+            " Local AI Runtimes ({}) · whisper / llama.cpp / vLLM / SGLang / TGI ",
+            app.snapshot.local_ai_servers.len()
+        ),
+        pal.ok,
+    ));
+    f.render_widget(s_table, rows[1]);
+
     let a_header = Row::new(vec![
         "Provider",
         "Source",
@@ -1317,7 +1383,7 @@ fn draw_ai_llm_tab(f: &mut Frame, area: Rect, app: &AppState, pal: &Palette) {
         " AI Coding Usage · Claude Code / Codex / Grok ".into(),
         pal.accent_alt,
     ));
-    f.render_widget(a_table, rows[1]);
+    f.render_widget(a_table, rows[2]);
 }
 
 fn draw_footer(f: &mut Frame, area: Rect, app: &AppState, pal: &Palette) {

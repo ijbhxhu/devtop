@@ -26,6 +26,7 @@ pub struct Snapshot {
     pub processes: Vec<ProcessInfo>,
     pub process_groups: Vec<ProcessGroup>,
     pub ollama: OllamaInfo,
+    pub local_ai_servers: Vec<LocalAiServer>,
     pub ai_usage: Vec<AiProviderUsage>,
 }
 
@@ -209,6 +210,18 @@ pub struct OllamaInfo {
     pub installed_count: usize,
     pub installed_total_bytes: u64,
     pub total_vram_bytes: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct LocalAiServer {
+    pub pid: i32,
+    pub runtime: String,
+    pub name: String,
+    pub port: Option<u16>,
+    pub cpu_pct: f64,
+    pub mem_bytes: u64,
+    pub state: String,
+    pub model_hint: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]

@@ -250,6 +250,8 @@ impl TelemetryEngine {
                 })
                 .unwrap_or_default();
 
+        let local_ai_servers = dev::detect_local_ai_servers(&processes, &listening_ports);
+
         if gpu.unified_memory && gpu.vram_used_bytes.is_none() && ollama.total_vram_bytes > 0 {
             gpu.vram_used_bytes = Some(ollama.total_vram_bytes);
         }
@@ -279,6 +281,7 @@ impl TelemetryEngine {
             processes,
             process_groups,
             ollama,
+            local_ai_servers,
             ai_usage,
         }
     }
