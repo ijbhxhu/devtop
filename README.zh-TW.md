@@ -10,7 +10,7 @@
 
 - **防崩潰架構**：直接讀取 Linux `/sys` 與 `/proc` 並做嚴格錯誤隔離，遇到 CI / Docker / Node 等瞬間結束的短命 PID（`ENOENT`/`ESRCH`）或休眠中的溫感測器，只會安全跳過或降級，絕不閃退。
 - **NVIDIA Jetson + 通用 GPU 支援**：原生支援 Jetson AGX Orin（免 `sudo` 讀取 `tegra-sysfs` GPU 負載與時脈、統一記憶體、溫區、INA3221 功耗軌、風扇 PWM/RPM、`nvpmodel`），並在一般 Linux 獨顯機器上自動 fallback 至 `nvidia-smi`。
-- **工程師專屬：空間、網路、Port 與空間黑洞**：提供掛載點容量與 Inode 使用率、即時磁碟讀寫 I/O（MB/s）、網路 RX/TX 吞吐量、TCP Listening Port 對應 PID 查詢、非同步磁碟空間黑洞掃描（`[d]`）、OOM Kill 系統告警，以及開發者語意行程分組。
+- **工程師專屬：空間、網路、Port 與空間黑洞**：提供掛載點容量與 Inode 使用率、即時磁碟讀寫 I/O（MB/s）、網路 RX/TX 吞吐量、Linux PSI（`/proc/pressure/{cpu,memory,io}`）與 `D` 狀態阻塞程序監控、高 I/O 阻塞 / 低 Page Cache / OOM Kill 頂部警示、TCP Listening Port 對應 PID 查詢、非同步磁碟空間黑洞掃描（`[d]`），以及開發者語意行程分組。
 - **地端 AI（Ollama）可視化**：背景輪詢 `/api/ps` 與 `/api/tags`，即時顯示載入中的模型、VRAM 佔用、Context 長度與 TTL 倒數，並與統一記憶體聯動呈現。
 - **AI Coding 用量追蹤**：
   - **Claude Code**：免金鑰自動掃描 `~/.claude/projects/**/*.jsonl`（採 `mtime + size` 快取），統計 5 小時 / 24 小時 / 30 天 Token 與預估花費。
@@ -48,6 +48,7 @@ devtop --no-ai         # 停用 AI Coding 用量掃描
 - `g`：切換「工作負載分組」或「原始 PID 列表」
 - `s`：切換排序依據（`CPU%` / `Memory`）
 - `d`：觸發非同步磁碟空間黑洞掃描（Disk Bloat Radar）
+- `u`：在 `AI/LLM` 分頁卸載選取的運行中 Ollama 模型（`keep_alive=0`）
 - `t`：切換主題（`TokyoNight` / `NVIDIA` / `Catppuccin` / `Nord`，自動記憶於 `~/.config/devtop/config.json`）
 - `p` 或 `空白鍵`：暫停 / 恢復畫面更新
 - `r`：強制背景重新整理 Ollama 與 AI 用量

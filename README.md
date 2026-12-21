@@ -10,7 +10,7 @@ Built as a modern, crash-proof alternative to `jtop`, `devtop` brings together h
 
 - **Crash-Proof by Design**: Reads Linux `/sys` and `/proc` directly with strict fault isolation—short-lived CI/Docker/Node PIDs (`ENOENT`/`ESRCH`) and power-gated thermal zones never crash the monitor.
 - **NVIDIA Jetson + General GPU Support**: First-class support for Jetson AGX Orin (`tegra-sysfs` GPU load/freq, unified memory, `thermal_zone*`, INA3221 power rails, `pwmfan`/`pwm_tach`, `nvpmodel`) without requiring `sudo`, plus automatic `nvidia-smi` fallback for discrete GPUs.
-- **Engineer-Focused Storage, Network, Ports & Bloat**: Mounted filesystem usage, inode usage, live block I/O (MB/s), network RX/TX throughput (MB/s), TCP listening port-to-PID mapping, async disk bloat radar (`[d]`), OOM kill alerts, and semantic developer workload grouping.
+- **Engineer-Focused Storage, Network, Ports & Bloat**: Mounted filesystem usage, inode usage, live block I/O (MB/s), network RX/TX throughput (MB/s), Linux PSI (`/proc/pressure/{cpu,memory,io}`) & `D`-state stall tracking, header alerts for high I/O stall / low Page Cache / OOM kills, TCP listening port-to-PID mapping, async disk bloat radar (`[d]`), and semantic developer workload grouping.
 - **Local AI Visibility (Ollama)**: Live `/api/ps` and `/api/tags` polling showing loaded models, VRAM footprint, context length, and TTL countdown alongside unified memory.
 - **AI Coding Usage Tracking**:
   - **Claude Code**: Zero-auth local incremental scan of `~/.claude/projects/**/*.jsonl` (5h / 24h / 30d tokens & estimated cost).
@@ -48,6 +48,7 @@ devtop --no-ai         # Skip AI coding usage scanning
 - `g`: Toggle Grouped Workloads vs Raw PIDs
 - `s`: Toggle sort order (`CPU%` vs `Memory`)
 - `d`: Trigger async Disk Bloat Radar scan
+- `u`: Unload selected running Ollama model in the `AI/LLM` tab (`keep_alive=0`)
 - `t`: Cycle theme (`TokyoNight` / `NVIDIA` / `Catppuccin` / `Nord`, persisted to `~/.config/devtop/config.json`)
 - `p` or `Space`: Pause / Resume updates
 - `r`: Force refresh Ollama & AI usage

@@ -19,6 +19,7 @@ use std::time::{Duration, Instant};
 enum WorkerCmd {
     RefreshSlow,
     ScanBloat,
+    UnloadOllama(String),
 }
 
 struct SlowState {
@@ -97,6 +98,10 @@ impl TelemetryEngine {
                     match cmd {
                         WorkerCmd::RefreshSlow => forced_slow = true,
                         WorkerCmd::ScanBloat => scan_bloat = true,
+                        WorkerCmd::UnloadOllama(model) => {
+                            let _ = ollama.unload_model(&model);
+                            forced_slow = true;
+                        }
                     }
                 }
 
@@ -181,6 +186,12 @@ impl TelemetryEngine {
         }
     }
 
+    pub fn unload_ollama_model(&mut self, model: String) {
+        if let Some(tx) = &self.cmd_tx {
+            let _ = tx.send(WorkerCmd::UnloadOllama(model));
+        }
+    }
+
     /// Synchronous full sample for one-shot CLI modes (--json / --statusline).
     pub fn sample_sync(&mut self) -> Snapshot {
         let ollama = ollama::OllamaCollector::new(self.ollama_url.clone()).collect();
@@ -213,7 +224,9 @@ impl TelemetryEngine {
         let disk_io = self.disk.collect_io();
         let network = self.net.collect();
         let oom_kills = dev::collect_oom_kills();
+        let psi = dev::collect_psi();
         let (processes, process_groups) = self.process.collect();
+        let d_state_count = processes.iter().filter(|p| p.state == "D").count();
 
         let (ollama, ai_usage, listening_ports, bloat_entries, bloat_scanning, docker_containers) =
             self.slow_state
@@ -250,6 +263,8 @@ impl TelemetryEngine {
             bloat_entries,
             bloat_scanning,
             oom_kills,
+            d_state_count,
+            psi,
             docker_containers,
             processes,
             process_groups,

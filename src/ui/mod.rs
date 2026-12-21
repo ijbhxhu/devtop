@@ -94,6 +94,7 @@ pub struct AppState {
     pub filter_mode: bool,
     pub filter_text: String,
     pub selected: usize,
+    pub status_msg: Option<(String, Instant)>,
     pub cpu_history: VecDeque<u64>,
     pub gpu_history: VecDeque<u64>,
     pub snapshot: Snapshot,
@@ -116,6 +117,7 @@ impl AppState {
             filter_mode: false,
             filter_text: String::new(),
             selected: 0,
+            status_msg: None,
             cpu_history,
             gpu_history,
             snapshot: initial,
@@ -256,6 +258,18 @@ pub fn run_tui(mut engine: TelemetryEngine, interval_ms: u64) -> io::Result<()> 
                     }
                     KeyCode::Char('d') => {
                         engine.trigger_bloat_scan();
+                    }
+                    KeyCode::Char('u') if app.tab == Tab::AiLlm => {
+                        let running = &app.snapshot.ollama.running;
+                        if !running.is_empty() {
+                            let idx = app.selected.min(running.len() - 1);
+                            let name = running[idx].name.clone();
+                            engine.unload_ollama_model(name.clone());
+                            app.status_msg = Some((
+                                format!("Unloading Ollama model: {name}..."),
+                                Instant::now(),
+                            ));
+                        }
                     }
                     KeyCode::Tab | KeyCode::Right | KeyCode::Char('l') => {
                         app.tab = app.tab.next();

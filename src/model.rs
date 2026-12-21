@@ -17,6 +17,8 @@ pub struct Snapshot {
     pub bloat_entries: Vec<BloatEntry>,
     pub bloat_scanning: bool,
     pub oom_kills: u64,
+    pub d_state_count: usize,
+    pub psi: PsiInfo,
     pub docker_containers: Vec<DockerContainer>,
     pub processes: Vec<ProcessInfo>,
     pub process_groups: Vec<ProcessGroup>,
@@ -137,6 +139,21 @@ pub struct BloatEntry {
     pub label: String,
     pub path: String,
     pub size_bytes: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct PsiMetric {
+    pub some_avg10: f64,
+    pub some_avg60: f64,
+    pub full_avg10: f64,
+    pub full_avg60: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct PsiInfo {
+    pub cpu: PsiMetric,
+    pub memory: PsiMetric,
+    pub io: PsiMetric,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]

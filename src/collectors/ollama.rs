@@ -120,4 +120,18 @@ impl OllamaCollector {
             total_vram_bytes,
         }
     }
+
+    pub fn unload_model(&self, model: &str) -> bool {
+        let url = format!("{}/api/generate", self.endpoint);
+        let body = serde_json::json!({
+            "model": model,
+            "prompt": "",
+            "keep_alive": 0
+        });
+        self.agent
+            .post(&url)
+            .send_json(body)
+            .map(|r| r.status() < 400)
+            .unwrap_or(false)
+    }
 }

@@ -167,6 +167,43 @@ fn draw_header(f: &mut Frame, area: Rect, app: &AppState, pal: &Palette) {
                 .add_modifier(Modifier::BOLD),
         ));
     }
+    if snap.psi.io.some_avg10 >= 20.0 {
+        let bg = if snap.psi.io.some_avg10 >= 40.0 {
+            pal.crit
+        } else {
+            pal.warn
+        };
+        header_spans.push(Span::raw(" "));
+        header_spans.push(Span::styled(
+            format!(" ⚠ IO-PSI {:.0}% ", snap.psi.io.some_avg10),
+            Style::default()
+                .fg(pal.badge_fg)
+                .bg(bg)
+                .add_modifier(Modifier::BOLD),
+        ));
+    }
+    if snap.d_state_count >= 5 {
+        header_spans.push(Span::raw(" "));
+        header_spans.push(Span::styled(
+            format!(" ⚠ D-STATE:{} ", snap.d_state_count),
+            Style::default()
+                .fg(pal.badge_fg)
+                .bg(pal.crit)
+                .add_modifier(Modifier::BOLD),
+        ));
+    }
+    const SIXTEEN_GIB: u64 = 16 * 1024 * 1024 * 1024;
+    const FOUR_GIB: u64 = 4 * 1024 * 1024 * 1024;
+    if snap.memory.total_bytes >= SIXTEEN_GIB && snap.memory.cached_bytes < FOUR_GIB {
+        header_spans.push(Span::raw(" "));
+        header_spans.push(Span::styled(
+            format!(" ⚠ CACHE {} ", fmt_bytes(snap.memory.cached_bytes)),
+            Style::default()
+                .fg(pal.badge_fg)
+                .bg(pal.warn)
+                .add_modifier(Modifier::BOLD),
+        ));
+    }
 
     let line = Line::from(header_spans);
 
@@ -585,6 +622,34 @@ fn draw_disk_card(f: &mut Frame, area: Rect, app: &AppState, pal: &Palette) {
         ]));
     }
 
+    let psi = &app.snapshot.psi;
+    let psi_color = pal.level(psi.io.some_avg10, 15.0, 35.0);
+    let d_color = if app.snapshot.d_state_count >= 5 {
+        pal.crit
+    } else if app.snapshot.d_state_count >= 2 {
+        pal.warn
+    } else {
+        pal.ok
+    };
+    lines.push(Line::from(vec![
+        Span::styled(" PSI  ", Style::default().fg(pal.muted)),
+        Span::styled(
+            format!("io {:.0}%", psi.io.some_avg10),
+            Style::default().fg(psi_color),
+        ),
+        Span::styled(
+            format!(
+                " mem {:.0}% cpu {:.0}% │ ",
+                psi.memory.some_avg10, psi.cpu.some_avg10
+            ),
+            Style::default().fg(pal.muted),
+        ),
+        Span::styled(
+            format!("D:{}", app.snapshot.d_state_count),
+            Style::default().fg(d_color).add_modifier(Modifier::BOLD),
+        ),
+    ]));
+
     let widget = Paragraph::new(lines).block(card(" Storage & Net I/O ".into(), pal.border));
     f.render_widget(widget, area);
 }
@@ -999,13 +1064,27 @@ fn draw_ai_llm_tab(f: &mut Frame, area: Rect, app: &AppState, pal: &Palette) {
         .split(area);
 
     let ol = &app.snapshot.ollama;
-    let o_header = Row::new(vec!["Model", "Params", "Quant", "VRAM", "Context", "TTL"])
-        .style(Style::default().fg(pal.vram).add_modifier(Modifier::BOLD));
+    let sel = app.selected.min(ol.running.len().saturating_sub(1));
+    let o_header = Row::new(vec![
+        " ", "Model", "Params", "Quant", "VRAM", "Context", "TTL",
+    ])
+    .style(Style::default().fg(pal.vram).add_modifier(Modifier::BOLD));
     let o_rows: Vec<Row> = ol
         .running
         .iter()
-        .map(|m| {
+        .enumerate()
+        .map(|(idx, m)| {
+            let is_sel = idx == sel;
+            let style = if is_sel {
+                Style::default()
+                    .bg(pal.highlight_bg)
+                    .fg(pal.text)
+                    .add_modifier(Modifier::BOLD)
+            } else {
+                Style::default().fg(pal.text)
+            };
             Row::new(vec![
+                Cell::from(if is_sel { "▸" } else { " " }).style(Style::default().fg(pal.vram)),
                 Cell::from(m.name.clone()).style(Style::default().fg(pal.text)),
                 Cell::from(m.parameter_size.clone()),
                 Cell::from(m.quantization.clone()),
@@ -1017,11 +1096,18 @@ fn draw_ai_llm_tab(f: &mut Frame, area: Rect, app: &AppState, pal: &Palette) {
                 ),
                 Cell::from(fmt_ttl(&m.expires_at)).style(Style::default().fg(pal.accent)),
             ])
+            .style(style)
         })
         .collect();
+    let unload_hint = if ol.running.is_empty() {
+        ""
+    } else {
+        " │ [u] Unload"
+    };
     let o_table = Table::new(
         o_rows,
         [
+            Constraint::Length(2),
             Constraint::Min(26),
             Constraint::Length(8),
             Constraint::Length(10),
@@ -1033,7 +1119,7 @@ fn draw_ai_llm_tab(f: &mut Frame, area: Rect, app: &AppState, pal: &Palette) {
     .header(o_header)
     .block(card(
         format!(
-            " Local Ollama ({}) · {} running / {} installed ({}) ",
+            " Local Ollama ({}) · {} running / {} installed ({}){unload_hint} ",
             ol.endpoint,
             ol.running.len(),
             ol.installed_count,
@@ -1110,7 +1196,23 @@ fn draw_ai_llm_tab(f: &mut Frame, area: Rect, app: &AppState, pal: &Palette) {
 fn draw_footer(f: &mut Frame, area: Rect, app: &AppState, pal: &Palette) {
     let key_style = Style::default().fg(pal.accent).add_modifier(Modifier::BOLD);
     let txt_style = Style::default().fg(pal.muted);
-    let line = if app.filter_mode {
+    let active_msg = app
+        .status_msg
+        .as_ref()
+        .filter(|(_, t)| t.elapsed().as_secs() < 5)
+        .map(|(m, _)| m.as_str());
+    let line = if let Some(msg) = active_msg {
+        Line::from(vec![
+            Span::styled(
+                " INFO ",
+                Style::default()
+                    .fg(pal.badge_fg)
+                    .bg(pal.vram)
+                    .add_modifier(Modifier::BOLD),
+            ),
+            Span::raw(format!("  {msg}")),
+        ])
+    } else if app.filter_mode {
         Line::from(vec![
             Span::styled(
                 " FILTER MODE ",
@@ -1233,9 +1335,16 @@ fn draw_help_modal(f: &mut Frame, area: Rect, pal: &Palette) {
     let lines = vec![
         Line::from(""),
         Line::from(vec![
-            Span::styled("  1 - 4 / Tab / h l   ", Style::default().fg(pal.accent)),
+            Span::styled("  1 - 5 / Tab / h l   ", Style::default().fg(pal.accent)),
             Span::styled(
-                "Switch between Cockpit, Procs, Disk/Therm, AI/LLM",
+                "Switch Cockpit, Procs, Disk/Net, AI/LLM, Ports/Bloat",
+                Style::default().fg(pal.text),
+            ),
+        ]),
+        Line::from(vec![
+            Span::styled("  u (in AI/LLM tab)   ", Style::default().fg(pal.accent)),
+            Span::styled(
+                "Unload selected running Ollama model (keep_alive=0)",
                 Style::default().fg(pal.text),
             ),
         ]),

@@ -1,4 +1,4 @@
-use crate::model::{BloatEntry, DockerContainer, ListeningPort};
+use crate::model::{BloatEntry, DockerContainer, ListeningPort, PsiInfo, PsiMetric};
 use serde::Deserialize;
 use std::collections::HashMap;
 use std::fs;
@@ -139,6 +139,51 @@ fn parse_hex_addr_port(hex: &str, is_v6: bool) -> Option<(String, u16)> {
         "ipv4".to_string()
     };
     Some((bind, port))
+}
+
+/// Reads Linux Pressure Stall Information (PSI) from /proc/pressure/{cpu,memory,io}.
+pub fn collect_psi() -> PsiInfo {
+    PsiInfo {
+        cpu: read_psi_file("/proc/pressure/cpu"),
+        memory: read_psi_file("/proc/pressure/memory"),
+        io: read_psi_file("/proc/pressure/io"),
+    }
+}
+
+fn read_psi_file(path: &str) -> PsiMetric {
+    fs::read_to_string(path)
+        .map(|s| parse_psi_content(&s))
+        .unwrap_or_default()
+}
+
+fn parse_psi_content(content: &str) -> PsiMetric {
+    let mut m = PsiMetric::default();
+    for line in content.lines() {
+        let mut parts = line.split_whitespace();
+        let Some(kind) = parts.next() else {
+            continue;
+        };
+        let (mut avg10, mut avg60) = (0.0, 0.0);
+        for kv in parts {
+            if let Some(v) = kv.strip_prefix("avg10=") {
+                avg10 = v.parse::<f64>().unwrap_or(0.0);
+            } else if let Some(v) = kv.strip_prefix("avg60=") {
+                avg60 = v.parse::<f64>().unwrap_or(0.0);
+            }
+        }
+        match kind {
+            "some" => {
+                m.some_avg10 = avg10;
+                m.some_avg60 = avg60;
+            }
+            "full" => {
+                m.full_avg10 = avg10;
+                m.full_avg60 = avg60;
+            }
+            _ => {}
+        }
+    }
+    m
 }
 
 /// Reads total OOM kill count from /proc/vmstat.
@@ -351,5 +396,15 @@ mod tests {
             parse_hex_addr_port("00000000000000000000000000000000:2CB2", true),
             Some(("::".to_string(), 11442))
         );
+    }
+
+    #[test]
+    fn parses_proc_pressure_lines() {
+        let sample = "some avg10=12.34 avg60=5.67 avg300=1.23 total=999\nfull avg10=4.56 avg60=2.10 avg300=0.50 total=420\n";
+        let m = parse_psi_content(sample);
+        assert!((m.some_avg10 - 12.34).abs() < 1e-6);
+        assert!((m.some_avg60 - 5.67).abs() < 1e-6);
+        assert!((m.full_avg10 - 4.56).abs() < 1e-6);
+        assert!((m.full_avg60 - 2.10).abs() < 1e-6);
     }
 }
