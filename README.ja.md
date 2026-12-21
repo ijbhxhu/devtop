@@ -10,13 +10,15 @@
 
 - **クラッシュしない設計**：Linux の `/sys` と `/proc` を直接読み取り、厳格な障害分離を実装。CI / Docker / Node などの短命 PID（`ENOENT`/`ESRCH`）や省電力状態の温度センサーでもクラッシュせず安全にスキップします。
 - **NVIDIA Jetson + 汎用 GPU 対応**：Jetson AGX Orin にネイティブ対応（`sudo` 不要で `tegra-sysfs` の GPU 負荷・周波数、ユニファイドメモリ、温度センサー、INA3221 電力レール、ファン PWM/RPM、`nvpmodel` を取得）。通常の Linux GPU マシンでは自動的に `nvidia-smi` にフォールバックします。
-- **エンジニア向けストレージ・ネットワーク・ポート監視**：マウント済みファイルシステム容量・inode 使用率、ブロック I/O（MB/s）、ネットワーク RX/TX（MB/s）、TCP リッスンポートと PID のマッピング、非同期ディスク肥大化スキャン（`[d]`）、OOM Kill アラート、開発ワークロード別のプロセスグループ化。
+- **エンジニア向けストレージ・ネットワーク・ポート監視**：マウント済みファイルシステム容量・inode 使用率、ブロック I/O（MB/s）、ネットワーク RX/TX（MB/s）、Linux PSI（`/proc/pressure/{cpu,memory,io}`）と `D` 状態プロセス監視、高 I/O 停滞・低 Page Cache・OOM Kill アラート、TCP リッスンポートと PID のマッピング、非同期ディスク肥大化スキャン（`[d]`）、開発ワークロード別のプロセスグループ化。
 - **ローカル AI 可視化（Ollama）**：`/api/ps` と `/api/tags` をバックグラウンドでポーリングし、ロード中のモデル、VRAM 使用量、コンテキスト長、TTL カウントダウンを表示します。
 - **AI コーディング使用量の追跡**：
   - **Claude Code**：認証不要で `~/.claude/projects/**/*.jsonl` を増分スキャン（`mtime + size` キャッシュ対応）、5時間 / 24時間 / 30日間のトークン数と推定コストを集計。
   - **Codex / ChatGPT CLI**：認証不要で `~/.codex/sessions/**/*.jsonl` をスキャン（シンボリックリンク対応）。
   - **Grok (xAI)**：`~/.grok/logs/unified.jsonl` を自動検出し、`XAI_MANAGEMENT_KEY` と `XAI_TEAM_ID` 設定時はプリペイド残高も照会します。
-- **多彩な出力モード**：インタラクティブ TUI（デフォルト）、`--json` スナップショット、`--statusline`（`tmux` / `zsh` 向け）。
+- **多彩な出力モード**：インタラクティブ TUI（デフォルト）、`--web [addr]` 組み込み Web ダッシュボード（既定 `127.0.0.1:9090`）、`--json` スナップショット、`--statusline`（`tmux` / `zsh` 向け）。
+- **Docker コンテナ監視**：`docker` が利用可能な場合、稼働中コンテナの CPU%・メモリ・ポートを自動表示します。
+- **低オーバーヘッド収集設計**：静的ホスト情報・温度ゾーンの `trip_point`・プロセスごとの `cmdline`/グループ分類（`starttime` で PID 再利用を検証）をキャッシュし、`/proc` 解析の不要な `Vec` 割り当てを削減。バックグラウンド取得間隔も最適化済み（ポート `8s`、Docker `15s`、稼働コンテナなし時は `docker stats` をスキップ、worker 待機 `500ms`）。
 
 ## ビルドと実行
 
@@ -29,6 +31,8 @@ cargo build --release
 
 ```bash
 devtop                 # インタラクティブ TUI を起動
+devtop --web           # 組み込み Web ダッシュボードを起動 (http://127.0.0.1:9090)
+devtop --web 0.0.0.0:9090  # すべてのインターフェースにバインド
 devtop --json          # テレメトリのスナップショットを JSON で出力
 devtop --statusline    # tmux / zsh 向けの 1 行サマリーを出力
 devtop --interval 500  # 更新間隔（ミリ秒）を指定
@@ -44,6 +48,7 @@ devtop --no-ai         # AI コーディング使用量スキャンを無効化
 - `g`：ワークロードグループ表示 / 生 PID 表示の切り替え
 - `s`：ソート順の切り替え（`CPU%` / `Memory`）
 - `d`：非同期ディスク肥大化スキャン（Disk Bloat Radar）を実行
+- `u`：`AI/LLM` タブで選択中の Ollama モデルをアンロード（`keep_alive=0`）
 - `t`：テーマ切り替え（`TokyoNight` / `NVIDIA` / `Catppuccin` / `Nord`、`~/.config/devtop/config.json` に自動保存）
 - `p` または `Space`：更新の一時停止 / 再開
 - `r`：Ollama と AI 使用量を強制再取得

@@ -226,7 +226,7 @@ fn draw_overview(f: &mut Frame, area: Rect, app: &AppState, pal: &Palette) {
                 Constraint::Length(6),  // Memory
                 Constraint::Length(10), // GPU
                 Constraint::Length(7),  // Ollama
-                Constraint::Length(6),  // Storage & Net
+                Constraint::Length(8),  // Storage & Net
                 Constraint::Min(6),     // Processes
             ])
             .split(area);
@@ -242,7 +242,7 @@ fn draw_overview(f: &mut Frame, area: Rect, app: &AppState, pal: &Palette) {
         .direction(Direction::Vertical)
         .constraints([
             Constraint::Length(6), // Top KPI strip: CPU+Cores | Dual-Layer Mem | Power/Thermal/Fan
-            Constraint::Length(17), // Mid 2-col: Large GPU + Storage | Ollama + AI Usage
+            Constraint::Length(19), // Mid 2-col: Large GPU + Storage | Ollama + AI Usage
             Constraint::Min(6),    // Bottom Dev Processes
         ])
         .split(area);
@@ -593,13 +593,16 @@ fn draw_disk_card(f: &mut Frame, area: Rect, app: &AppState, pal: &Palette) {
     if let Some(io) = app.snapshot.disk_io.first() {
         lines.push(Line::from(vec![
             Span::styled(
-                format!(" Disk {} ", io.device),
+                format!(" Disk {:<10} ", truncate(&io.device, 10)),
                 Style::default().fg(pal.muted),
             ),
-            Span::styled(format!("▼{:.1}", io.read_mb_s), Style::default().fg(pal.ok)),
-            Span::styled(" ", Style::default()),
             Span::styled(
-                format!("▲{:.1}M/s", io.write_mb_s),
+                format!("R {:>5.1}", io.read_mb_s),
+                Style::default().fg(pal.ok),
+            ),
+            Span::styled("  ", Style::default()),
+            Span::styled(
+                format!("W {:>5.1} MB/s", io.write_mb_s),
                 Style::default().fg(pal.warn),
             ),
         ]));
@@ -607,16 +610,16 @@ fn draw_disk_card(f: &mut Frame, area: Rect, app: &AppState, pal: &Palette) {
     if let Some(net) = app.snapshot.network.first() {
         lines.push(Line::from(vec![
             Span::styled(
-                format!(" Net  {} ", truncate(&net.interface, 8)),
+                format!(" Net  {:<10} ", truncate(&net.interface, 10)),
                 Style::default().fg(pal.muted),
             ),
             Span::styled(
-                format!("↓{:.2}", net.rx_mb_s),
+                format!("RX {:>4.2}", net.rx_mb_s),
                 Style::default().fg(pal.vram),
             ),
-            Span::styled(" ", Style::default()),
+            Span::styled("  ", Style::default()),
             Span::styled(
-                format!("↑{:.2}M/s", net.tx_mb_s),
+                format!("TX {:>4.2} MB/s", net.tx_mb_s),
                 Style::default().fg(pal.accent_alt),
             ),
         ]));
