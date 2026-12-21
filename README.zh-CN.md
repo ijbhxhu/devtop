@@ -1,5 +1,10 @@
 # devtop
 
+[![Release](https://img.shields.io/github/v/release/ijbhxhu/devtop)](https://github.com/ijbhxhu/devtop/releases/latest)
+[![CI](https://github.com/ijbhxhu/devtop/actions/workflows/ci.yml/badge.svg)](https://github.com/ijbhxhu/devtop/actions/workflows/ci.yml)
+[![License](https://img.shields.io/github/license/ijbhxhu/devtop)](LICENSE)
+[![Stars](https://img.shields.io/github/stars/ijbhxhu/devtop?style=social)](https://github.com/ijbhxhu/devtop)
+
 [English](README.md) | [繁體中文](README.zh-TW.md) | **简体中文** | [日本語](README.ja.md) | [한국어](README.ko.md)
 
 **devtop** 是一款专为 Linux 与 NVIDIA Jetson 软件工程师打造、使用 Rust 编写的免后台常驻进程（Zero-Daemon）、高容错 AI 原生系统监控仪表板。
@@ -20,7 +25,22 @@
 - **Docker 容器实时监控**：若本机可访问 `docker`，自动显示运行中容器的 CPU%、内存与端口映射。
 - **低开销采集架构**：缓存静态主机信息、温区 `trip_point` 阈值与进程 `cmdline`/分组结果（以 `starttime` 校验避免 PID 复用误判）；`/proc` 解析避免多余 `Vec` 分配，并调优后台轮询间隔（端口 `8s`、Docker `15s` 且无运行中容器时跳过 `docker stats`、worker 休眠 `500ms`）。
 
-## 编译与运行
+## 安装与运行
+
+### 下载预编译二进制（Linux x86_64 / ARM64 Jetson）
+
+```bash
+ARCH=$(uname -m)
+case "$ARCH" in
+  x86_64)  TARGET="x86_64-unknown-linux-gnu" ;;
+  aarch64) TARGET="aarch64-unknown-linux-gnu" ;;
+esac
+VER=$(curl -fsSL https://api.github.com/repos/ijbhxhu/devtop/releases/latest | grep -oE '"tag_name":\s*"[^"]+"' | head -n1 | cut -d'"' -f4)
+curl -fsSL "https://github.com/ijbhxhu/devtop/releases/download/${VER}/devtop-${VER}-${TARGET}.tar.gz" | tar -xz -C /usr/local/bin
+devtop
+```
+
+### 从源码编译
 
 ```bash
 cargo build --release
@@ -49,6 +69,7 @@ devtop --no-ai         # 禁用 AI Coding 用量扫描
 - `s`：切换排序方式（`CPU%` / `Memory`）
 - `d`：触发异步磁盘空间黑洞扫描（Disk Bloat Radar）
 - `u`：在 `AI/LLM` 标签页卸载选中的运行中 Ollama 模型（`keep_alive=0`）
+- `x`：在 `Ports/Bloat` 标签页对选中的 Listening Port 进程发送 `SIGTERM` 释放端口
 - `t`：切换主题（`TokyoNight` / `NVIDIA` / `Catppuccin` / `Nord`，自动保存至 `~/.config/devtop/config.json`）
 - `p` 或 `空格`：暂停 / 恢复刷新
 - `r`：强制后台刷新 Ollama 与 AI 用量

@@ -1,5 +1,10 @@
 # devtop
 
+[![Release](https://img.shields.io/github/v/release/ijbhxhu/devtop)](https://github.com/ijbhxhu/devtop/releases/latest)
+[![CI](https://github.com/ijbhxhu/devtop/actions/workflows/ci.yml/badge.svg)](https://github.com/ijbhxhu/devtop/actions/workflows/ci.yml)
+[![License](https://img.shields.io/github/license/ijbhxhu/devtop)](LICENSE)
+[![Stars](https://img.shields.io/github/stars/ijbhxhu/devtop?style=social)](https://github.com/ijbhxhu/devtop)
+
 [English](README.md) | **繁體中文** | [简体中文](README.zh-CN.md) | [日本語](README.ja.md) | [한국어](README.ko.md)
 
 **devtop** 是一款專為 Linux 與 NVIDIA Jetson 軟體工程師打造、以 Rust 編寫的免背景常駐程式（Zero-Daemon）、高容錯 AI 原生系統監控儀表板。

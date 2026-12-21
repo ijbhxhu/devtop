@@ -1,5 +1,10 @@
 # devtop
 
+[![Release](https://img.shields.io/github/v/release/ijbhxhu/devtop)](https://github.com/ijbhxhu/devtop/releases/latest)
+[![CI](https://github.com/ijbhxhu/devtop/actions/workflows/ci.yml/badge.svg)](https://github.com/ijbhxhu/devtop/actions/workflows/ci.yml)
+[![License](https://img.shields.io/github/license/ijbhxhu/devtop)](LICENSE)
+[![Stars](https://img.shields.io/github/stars/ijbhxhu/devtop?style=social)](https://github.com/ijbhxhu/devtop)
+
 **English** | [繁體中文](README.zh-TW.md) | [简体中文](README.zh-CN.md) | [日本語](README.ja.md) | [한국어](README.ko.md)
 
 **devtop** is a fault-tolerant, zero-daemon, AI-native system cockpit written in Rust for Linux and NVIDIA Jetson software engineers.

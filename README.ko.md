@@ -1,5 +1,10 @@
 # devtop
 
+[![Release](https://img.shields.io/github/v/release/ijbhxhu/devtop)](https://github.com/ijbhxhu/devtop/releases/latest)
+[![CI](https://img.shields.io/github/actions/workflow/status/ijbhxhu/devtop/ci.yml?branch=main&label=CI)](https://github.com/ijbhxhu/devtop/actions/workflows/ci.yml)
+[![License](https://img.shields.io/github/license/ijbhxhu/devtop)](LICENSE)
+[![Stars](https://img.shields.io/github/stars/ijbhxhu/devtop?style=social)](https://github.com/ijbhxhu/devtop)
+
 [English](README.md) | [繁體中文](README.zh-TW.md) | [简体中文](README.zh-CN.md) | [日本語](README.ja.md) | **한국어**
 
 **devtop**은 Linux 및 NVIDIA Jetson 소프트웨어 엔지니어를 위해 Rust로 작성된, 데몬이 필요 없는(Zero-Daemon) 고내결함성 AI 네이티브 시스템 콕핏입니다.
@@ -20,7 +25,22 @@
 - **Docker 컨테이너 모니터링**: `docker` 접근이 가능한 경우 실행 중인 컨테이너의 CPU%, 메모리, 포트를 자동 표시합니다.
 - **저오버헤드 수집 구조**: 정적 호스트 정보, 온도 구역 `trip_point`, 프로세스별 `cmdline`/그룹 분류(`starttime`으로 PID 재사용 검증)를 캐시하고 `/proc` 파싱의 불필요한 `Vec` 할당을 제거했으며, 백그라운드 폴링 주기(포트 `8s`, Docker `15s` 및 컨테이너 없을 시 `docker stats` 생략, worker 대기 `500ms`)를 최적화했습니다.
 
-## 빌드 및 실행
+## 설치 및 실행
+
+### 사전 빌드 바이너리（Linux x86_64 / ARM64 Jetson）
+
+```bash
+ARCH=$(uname -m)
+case "$ARCH" in
+  x86_64)  TARGET="x86_64-unknown-linux-gnu" ;;
+  aarch64) TARGET="aarch64-unknown-linux-gnu" ;;
+esac
+VER=$(curl -fsSL https://api.github.com/repos/ijbhxhu/devtop/releases/latest | grep -oE '"tag_name":\s*"[^"]+"' | head -n1 | cut -d'"' -f4)
+curl -fsSL "https://github.com/ijbhxhu/devtop/releases/download/${VER}/devtop-${VER}-${TARGET}.tar.gz" | tar -xz -C /usr/local/bin
+devtop
+```
+
+### 소스에서 빌드
 
 ```bash
 cargo build --release
@@ -49,6 +69,7 @@ devtop --no-ai         # AI 코딩 사용량 스캔 비활성화
 - `s`: 정렬 기준 전환 (`CPU%` vs `Memory`)
 - `d`: 비동기 디스크 블로트 레이더 스캔 실행
 - `u`: `AI/LLM` 탭에서 선택한 실행 중인 Ollama 모델 언로드(`keep_alive=0`)
+- `x`: `Ports/Bloat` 탭에서 선택한 리스닝 포트 PID에 `SIGTERM` 전송
 - `t`: 테마 전환 (`TokyoNight` / `NVIDIA` / `Catppuccin` / `Nord`, `~/.config/devtop/config.json`에 자동 저장)
 - `p` 또는 `Space`: 업데이트 일시정지 / 재개
 - `r`: Ollama 및 AI 사용량 강제 새로고침

@@ -1,5 +1,10 @@
 # devtop
 
+[![Release](https://img.shields.io/github/v/release/ijbhxhu/devtop)](https://github.com/ijbhxhu/devtop/releases/latest)
+[![CI](https://img.shields.io/github/actions/workflow/status/ijbhxhu/devtop/ci.yml?branch=main&label=CI)](https://github.com/ijbhxhu/devtop/actions/workflows/ci.yml)
+[![License](https://img.shields.io/github/license/ijbhxhu/devtop)](LICENSE)
+[![Stars](https://img.shields.io/github/stars/ijbhxhu/devtop?style=social)](https://github.com/ijbhxhu/devtop)
+
 [English](README.md) | [繁體中文](README.zh-TW.md) | [简体中文](README.zh-CN.md) | **日本語** | [한국어](README.ko.md)
 
 **devtop** は、Linux および NVIDIA Jetson ソフトウェアエンジニア向けに Rust で書かれた、ゼロデーモン・高耐障害性・AI ネイティブのシステムコックピットです。
@@ -20,7 +25,22 @@
 - **Docker コンテナ監視**：`docker` が利用可能な場合、稼働中コンテナの CPU%・メモリ・ポートを自動表示します。
 - **低オーバーヘッド収集設計**：静的ホスト情報・温度ゾーンの `trip_point`・プロセスごとの `cmdline`/グループ分類（`starttime` で PID 再利用を検証）をキャッシュし、`/proc` 解析の不要な `Vec` 割り当てを削減。バックグラウンド取得間隔も最適化済み（ポート `8s`、Docker `15s`、稼働コンテナなし時は `docker stats` をスキップ、worker 待機 `500ms`）。
 
-## ビルドと実行
+## インストールと実行
+
+### ビルド済みバイナリ（Linux x86_64 / ARM64 Jetson）
+
+```bash
+ARCH=$(uname -m)
+case "$ARCH" in
+  x86_64)  TARGET="x86_64-unknown-linux-gnu" ;;
+  aarch64) TARGET="aarch64-unknown-linux-gnu" ;;
+esac
+VER=$(curl -fsSL https://api.github.com/repos/ijbhxhu/devtop/releases/latest | grep -oE '"tag_name":\s*"[^"]+"' | head -n1 | cut -d'"' -f4)
+curl -fsSL "https://github.com/ijbhxhu/devtop/releases/download/${VER}/devtop-${VER}-${TARGET}.tar.gz" | tar -xz -C /usr/local/bin
+devtop
+```
+
+### ソースからビルド
 
 ```bash
 cargo build --release
@@ -49,6 +69,7 @@ devtop --no-ai         # AI コーディング使用量スキャンを無効化
 - `s`：ソート順の切り替え（`CPU%` / `Memory`）
 - `d`：非同期ディスク肥大化スキャン（Disk Bloat Radar）を実行
 - `u`：`AI/LLM` タブで選択中の Ollama モデルをアンロード（`keep_alive=0`）
+- `x`：`Ports/Bloat` タブで選択中のリッスンポート PID に `SIGTERM` を送信
 - `t`：テーマ切り替え（`TokyoNight` / `NVIDIA` / `Catppuccin` / `Nord`、`~/.config/devtop/config.json` に自動保存）
 - `p` または `Space`：更新の一時停止 / 再開
 - `r`：Ollama と AI 使用量を強制再取得
