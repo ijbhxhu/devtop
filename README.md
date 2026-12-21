@@ -18,6 +18,7 @@ Built as a modern, crash-proof alternative to `jtop`, `devtop` brings together h
   - **Grok (xAI)**: Auto-detects `~/.grok/logs/unified.jsonl` and optionally queries xAI Management API prepaid balance when `XAI_MANAGEMENT_KEY` and `XAI_TEAM_ID` are set.
 - **Multiple Output Modes**: Interactive TUI (default), `--web [addr]` built-in live web dashboard (`127.0.0.1:9090`), `--json` snapshot, and `--statusline` (for `tmux` / `zsh`).
 - **Docker Container Visibility**: Automatically detects running Docker containers with CPU/memory stats and ports when `docker` is accessible.
+- **Low-Overhead Telemetry**: Caches static host metadata, thermal zone trip points, and per-PID `cmdline`/group classifications (keyed by process `starttime` to stay safe across PID reuse), uses allocation-free `/proc` parsing, and polls heavy background sources at tuned intervals (ports `8s`, Docker `15s`, skipping `docker stats` when idle, worker wake `500ms`).
 
 ## Build & Run
 

@@ -18,6 +18,7 @@
   - **Grok (xAI)**：自動偵測 `~/.grok/logs/unified.jsonl`，並支援選填 `XAI_MANAGEMENT_KEY` 與 `XAI_TEAM_ID` 查詢預付餘額。
 - **多種輸出模式**：互動式 TUI（預設）、`--web [addr]` 內建即時網頁儀表板（預設 `127.0.0.1:9090`）、`--json` 完整遙測快照，以及 `--statusline`（適合整合進 `tmux` / `zsh`）。
 - **Docker 容器即時監控**：若本機可存取 `docker`，自動顯示運行中容器的 CPU%、記憶體與 Port 映射。
+- **低開銷採集架構**：快取靜態主機資訊、溫區 `trip_point` 門檻與行程 `cmdline`/分組結果（以 `starttime` 驗證避免 PID 重用誤判）；`/proc` 解析避免多餘 `Vec` 配置，並調優背景輪詢間隔（Listening Port `8s`、Docker `15s` 且無運行中容器時跳過 `docker stats`、worker 休眠 `500ms`），大幅降低常駐 CPU 與系統呼叫負荷。
 
 ## 編譯與執行
 

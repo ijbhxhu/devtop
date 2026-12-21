@@ -3,8 +3,15 @@ use std::collections::HashMap;
 use std::fs;
 use std::time::Instant;
 
+struct CachedProcMeta {
+    starttime: u64,
+    cmdline: String,
+    group: &'static str,
+}
+
 pub struct ProcessCollector {
     prev_ticks: HashMap<i32, u64>,
+    meta_cache: HashMap<i32, CachedProcMeta>,
     prev_time: Instant,
     clk_tck: f64,
     page_size: u64,
@@ -23,6 +30,7 @@ impl ProcessCollector {
 
         let mut s = Self {
             prev_ticks: HashMap::new(),
+            meta_cache: HashMap::new(),
             prev_time: Instant::now(),
             clk_tck,
             page_size,
@@ -41,8 +49,9 @@ impl ProcessCollector {
             return (Vec::new(), Vec::new());
         };
 
-        let mut curr_ticks = HashMap::new();
-        let mut procs = Vec::new();
+        let mut curr_ticks = HashMap::with_capacity(self.prev_ticks.len());
+        let mut curr_meta = HashMap::with_capacity(self.meta_cache.len());
+        let mut procs = Vec::with_capacity(self.prev_ticks.len());
 
         for entry in entries.flatten() {
             let fname = entry.file_name();
@@ -58,7 +67,9 @@ impl ProcessCollector {
             let Ok(stat_raw) = fs::read_to_string(pdir.join("stat")) else {
                 continue;
             };
-            let Some((comm, state, utime, stime, rss_pages)) = parse_proc_stat(&stat_raw) else {
+            let Some((comm, state, utime, stime, starttime, rss_pages)) =
+                parse_proc_stat(&stat_raw)
+            else {
                 continue;
             };
 
@@ -73,34 +84,46 @@ impl ProcessCollector {
                 .unwrap_or(0.0);
             curr_ticks.insert(pid, total_ticks);
 
-            let cmdline = fs::read(pdir.join("cmdline"))
-                .ok()
-                .map(|bytes| {
-                    bytes
-                        .split(|&b| b == 0)
+            let meta = match self.meta_cache.remove(&pid) {
+                Some(cached) if cached.starttime == starttime => cached,
+                _ => {
+                    let cmdline = fs::read(pdir.join("cmdline"))
+                        .ok()
+                        .map(|bytes| {
+                            bytes
+                                .split(|&b| b == 0)
+                                .filter(|s| !s.is_empty())
+                                .map(|s| String::from_utf8_lossy(s).to_string())
+                                .collect::<Vec<_>>()
+                                .join(" ")
+                        })
                         .filter(|s| !s.is_empty())
-                        .map(|s| String::from_utf8_lossy(s).to_string())
-                        .collect::<Vec<_>>()
-                        .join(" ")
-                })
-                .filter(|s| !s.is_empty())
-                .unwrap_or_else(|| comm.clone());
+                        .unwrap_or_else(|| comm.clone());
+                    let group = classify_dev_group(&comm, &cmdline);
+                    CachedProcMeta {
+                        starttime,
+                        cmdline,
+                        group,
+                    }
+                }
+            };
 
             let mem_bytes = rss_pages.saturating_mul(self.page_size);
-            let group = classify_dev_group(&comm, &cmdline).to_string();
 
             procs.push(ProcessInfo {
                 pid,
                 name: comm,
-                group,
+                group: meta.group.to_string(),
                 cpu_pct,
                 mem_bytes,
                 state,
-                cmdline,
+                cmdline: meta.cmdline.clone(),
             });
+            curr_meta.insert(pid, meta);
         }
 
         self.prev_ticks = curr_ticks;
+        self.meta_cache = curr_meta;
 
         // Build semantic developer workload groups
         let mut group_map: HashMap<String, ProcessGroup> = HashMap::new();
@@ -138,23 +161,33 @@ impl ProcessCollector {
     }
 }
 
-fn parse_proc_stat(raw: &str) -> Option<(String, String, u64, u64, u64)> {
+fn parse_proc_stat(raw: &str) -> Option<(String, String, u64, u64, u64, u64)> {
     let open = raw.find('(')?;
     let close = raw.rfind(')')?;
     if close <= open {
         return None;
     }
     let comm = raw[open + 1..close].to_string();
-    let rest: Vec<&str> = raw[close + 2..].split_whitespace().collect();
-    if rest.len() < 22 {
-        return None;
+    let mut state = None;
+    let mut utime = None;
+    let mut stime = None;
+    let mut starttime = None;
+    let mut rss = None;
+    // Index 0 = state, 11 = utime, 12 = stime, 19 = starttime, 21 = rss
+    for (i, tok) in raw[close + 2..].split_whitespace().enumerate() {
+        match i {
+            0 => state = Some(tok.to_string()),
+            11 => utime = tok.parse::<u64>().ok(),
+            12 => stime = tok.parse::<u64>().ok(),
+            19 => starttime = tok.parse::<u64>().ok(),
+            21 => {
+                rss = tok.parse::<u64>().ok();
+                break;
+            }
+            _ => {}
+        }
     }
-    // Index 0 = state, 11 = utime, 12 = stime, 21 = rss
-    let state = rest[0].to_string();
-    let utime = rest[11].parse::<u64>().ok()?;
-    let stime = rest[12].parse::<u64>().ok()?;
-    let rss = rest[21].parse::<u64>().ok()?;
-    Some((comm, state, utime, stime, rss))
+    Some((comm, state?, utime?, stime?, starttime?, rss?))
 }
 
 pub fn classify_dev_group(name: &str, cmdline: &str) -> &'static str {
@@ -210,11 +243,12 @@ mod tests {
     fn parses_proc_stat_with_spaces_in_comm() {
         let sample =
             "1234 (my proc (1)) S 1 2 3 4 5 6 7 8 9 10 150 50 0 0 20 0 1 0 999 10000 512 0";
-        let (comm, state, utime, stime, rss) = parse_proc_stat(sample).unwrap();
+        let (comm, state, utime, stime, starttime, rss) = parse_proc_stat(sample).unwrap();
         assert_eq!(comm, "my proc (1)");
         assert_eq!(state, "S");
         assert_eq!(utime, 150);
         assert_eq!(stime, 50);
+        assert_eq!(starttime, 999);
         assert_eq!(rss, 512);
     }
 

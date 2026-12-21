@@ -32,14 +32,16 @@ impl DiskCollector {
         let mut mounts = Vec::new();
 
         for line in content.lines() {
-            let parts: Vec<&str> = line.split_whitespace().collect();
-            if parts.len() < 3 {
+            let mut parts = line.split_whitespace();
+            let Some(device) = parts.next() else {
                 continue;
-            }
-            let device = parts[0];
-            let mount_point = parts[1].replace("\\040", " ");
-            let fs_type = parts[2];
-
+            };
+            let Some(raw_mount) = parts.next() else {
+                continue;
+            };
+            let Some(fs_type) = parts.next() else {
+                continue;
+            };
             if !device.starts_with("/dev/") {
                 continue;
             }
@@ -49,6 +51,11 @@ impl DiskCollector {
             ) {
                 continue;
             }
+            let mount_point = if raw_mount.contains("\\040") {
+                raw_mount.replace("\\040", " ")
+            } else {
+                raw_mount.to_string()
+            };
             if mount_point.starts_with("/snap/") || mount_point.starts_with("/var/lib/docker/") {
                 continue;
             }
@@ -77,20 +84,22 @@ impl DiskCollector {
         let mut curr_map = HashMap::new();
 
         for line in content.lines() {
-            let parts: Vec<&str> = line.split_whitespace().collect();
-            if parts.len() < 14 {
+            let mut parts = line.split_whitespace();
+            let Some(dev) = parts.nth(2) else {
                 continue;
-            }
-            let dev = parts[2];
+            };
             if !is_primary_block_device(dev) {
                 continue;
             }
-            let Ok(read_sectors) = parts[5].parse::<u64>() else {
+            let Some(read_sectors) = parts.nth(2).and_then(|s| s.parse::<u64>().ok()) else {
                 continue;
             };
-            let Ok(write_sectors) = parts[9].parse::<u64>() else {
+            let Some(write_sectors) = parts.nth(3).and_then(|s| s.parse::<u64>().ok()) else {
                 continue;
             };
+            if parts.nth(3).is_none() {
+                continue;
+            }
             let sample = DiskStatSample {
                 read_sectors,
                 write_sectors,

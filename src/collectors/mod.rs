@@ -114,7 +114,7 @@ impl TelemetryEngine {
 
                 if forced_slow
                     || last_ports
-                        .map(|t| now.duration_since(t) >= Duration::from_secs(4))
+                        .map(|t| now.duration_since(t) >= Duration::from_secs(8))
                         .unwrap_or(true)
                 {
                     let ports = dev::collect_listening_ports();
@@ -126,7 +126,7 @@ impl TelemetryEngine {
 
                 if forced_slow
                     || last_docker
-                        .map(|t| now.duration_since(t) >= Duration::from_secs(6))
+                        .map(|t| now.duration_since(t) >= Duration::from_secs(15))
                         .unwrap_or(true)
                 {
                     let ctrs = dev::collect_docker_containers();
@@ -161,7 +161,7 @@ impl TelemetryEngine {
                     }
                 }
 
-                let _ = rx.recv_timeout(Duration::from_millis(250));
+                let _ = rx.recv_timeout(Duration::from_millis(500));
             }
         });
 

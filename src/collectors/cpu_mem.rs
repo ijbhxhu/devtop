@@ -10,6 +10,7 @@ struct CpuTimes {
 pub struct CpuMemCollector {
     prev_total: Option<CpuTimes>,
     prev_cores: Vec<CpuTimes>,
+    cached_host: HostInfo,
 }
 
 impl CpuMemCollector {
@@ -17,53 +18,22 @@ impl CpuMemCollector {
         let mut s = Self {
             prev_total: None,
             prev_cores: Vec::new(),
+            cached_host: read_static_host_info(),
         };
         let _ = s.collect_cpu();
         s
     }
 
     pub fn collect_host(&self) -> HostInfo {
-        let hostname = fs::read_to_string("/etc/hostname")
-            .map(|s| s.trim().to_string())
-            .unwrap_or_else(|_| "unknown".to_string());
-
-        let kernel = fs::read_to_string("/proc/sys/kernel/osrelease")
-            .map(|s| s.trim().to_string())
-            .unwrap_or_else(|_| "linux".to_string());
-
         let uptime_secs = fs::read_to_string("/proc/uptime")
             .ok()
             .and_then(|s| s.split_whitespace().next()?.parse::<f64>().ok())
             .map(|v| v as u64)
             .unwrap_or(0);
 
-        let dt_model = fs::read_to_string("/proc/device-tree/model")
-            .map(|s| s.trim_matches('\0').trim().to_string())
-            .ok();
-
-        let is_jetson = dt_model
-            .as_deref()
-            .map(|m| m.to_lowercase().contains("jetson") || m.to_lowercase().contains("orin"))
-            .unwrap_or(false)
-            || fs::metadata("/etc/nv_tegra_release").is_ok();
-
-        let platform = if let Some(model) = dt_model {
-            if let Some(l4t) = read_l4t_version() {
-                format!("{model} ({l4t})")
-            } else {
-                model
-            }
-        } else {
-            format!("Linux {}", std::env::consts::ARCH)
-        };
-
-        HostInfo {
-            hostname,
-            platform,
-            kernel,
-            uptime_secs,
-            is_jetson,
-        }
+        let mut host = self.cached_host.clone();
+        host.uptime_secs = uptime_secs;
+        host
     }
 
     pub fn collect_cpu(&mut self) -> CpuInfo {
@@ -158,16 +128,61 @@ impl CpuMemCollector {
     }
 }
 
+fn read_static_host_info() -> HostInfo {
+    let hostname = fs::read_to_string("/etc/hostname")
+        .map(|s| s.trim().to_string())
+        .unwrap_or_else(|_| "unknown".to_string());
+
+    let kernel = fs::read_to_string("/proc/sys/kernel/osrelease")
+        .map(|s| s.trim().to_string())
+        .unwrap_or_else(|_| "linux".to_string());
+
+    let dt_model = fs::read_to_string("/proc/device-tree/model")
+        .map(|s| s.trim_matches('\0').trim().to_string())
+        .ok();
+
+    let is_jetson = dt_model
+        .as_deref()
+        .map(|m| m.to_lowercase().contains("jetson") || m.to_lowercase().contains("orin"))
+        .unwrap_or(false)
+        || fs::metadata("/etc/nv_tegra_release").is_ok();
+
+    let platform = if let Some(model) = dt_model {
+        if let Some(l4t) = read_l4t_version() {
+            format!("{model} ({l4t})")
+        } else {
+            model
+        }
+    } else {
+        format!("Linux {}", std::env::consts::ARCH)
+    };
+
+    HostInfo {
+        hostname,
+        platform,
+        kernel,
+        uptime_secs: 0,
+        is_jetson,
+    }
+}
+
 fn parse_cpu_times(rest: &str) -> Option<CpuTimes> {
-    let vals: Vec<u64> = rest
-        .split_whitespace()
-        .filter_map(|v| v.parse::<u64>().ok())
-        .collect();
-    if vals.len() < 4 {
+    let mut idle = 0u64;
+    let mut total = 0u64;
+    let mut count = 0usize;
+    for tok in rest.split_whitespace() {
+        let Ok(v) = tok.parse::<u64>() else {
+            continue;
+        };
+        if count == 3 || count == 4 {
+            idle = idle.saturating_add(v);
+        }
+        total = total.saturating_add(v);
+        count += 1;
+    }
+    if count < 4 {
         return None;
     }
-    let idle = vals[3] + vals.get(4).copied().unwrap_or(0);
-    let total: u64 = vals.iter().sum();
     Some(CpuTimes { idle, total })
 }
 

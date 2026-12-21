@@ -15,18 +15,26 @@ pub fn collect_listening_ports() -> Vec<ListeningPort> {
             continue;
         };
         for line in content.lines().skip(1) {
-            let cols: Vec<&str> = line.split_whitespace().collect();
-            if cols.len() < 10 {
-                continue;
-            }
-            // st == "0A" means TCP_LISTEN
-            if cols[3] != "0A" {
-                continue;
-            }
-            let Some((bind, port)) = parse_hex_addr_port(cols[1], proto == "tcp6") else {
+            let mut cols = line.split_whitespace();
+            let Some(_sl) = cols.next() else { continue };
+            let Some(local_addr) = cols.next() else {
                 continue;
             };
-            let Ok(inode) = cols[9].parse::<u64>() else {
+            let Some(_rem_addr) = cols.next() else {
+                continue;
+            };
+            let Some(st) = cols.next() else { continue };
+            // st == "0A" means TCP_LISTEN
+            if st != "0A" {
+                continue;
+            }
+            let Some(inode_str) = cols.nth(5) else {
+                continue;
+            };
+            let Some((bind, port)) = parse_hex_addr_port(local_addr, proto == "tcp6") else {
+                continue;
+            };
+            let Ok(inode) = inode_str.parse::<u64>() else {
                 continue;
             };
             if inode > 0 {
@@ -282,6 +290,15 @@ pub fn collect_docker_containers() -> Vec<DockerContainer> {
         return Vec::new();
     }
 
+    let ps_stdout = String::from_utf8_lossy(&ps_out.stdout);
+    let ps_rows: Vec<DockerPsRow> = ps_stdout
+        .lines()
+        .filter_map(|line| serde_json::from_str::<DockerPsRow>(line).ok())
+        .collect();
+    if ps_rows.is_empty() {
+        return Vec::new();
+    }
+
     let mut stats_map: HashMap<String, DockerStatsRow> = HashMap::new();
     if let Ok(st_out) = Command::new("docker")
         .args(["stats", "--no-stream", "--format", "{{json .}}"])
@@ -296,11 +313,8 @@ pub fn collect_docker_containers() -> Vec<DockerContainer> {
         }
     }
 
-    let mut containers = Vec::new();
-    for line in String::from_utf8_lossy(&ps_out.stdout).lines() {
-        let Ok(ps) = serde_json::from_str::<DockerPsRow>(line) else {
-            continue;
-        };
+    let mut containers = Vec::with_capacity(ps_rows.len());
+    for ps in ps_rows {
         let st = stats_map.get(&ps.id);
         containers.push(DockerContainer {
             id: ps.id.clone(),

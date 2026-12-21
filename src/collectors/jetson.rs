@@ -3,12 +3,19 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+struct CachedThermalZone {
+    temp_path: PathBuf,
+    name: String,
+    critical_c: Option<f64>,
+}
+
 pub struct HardwareCollector {
     tegra_gpu_load: Option<PathBuf>,
     tegra_devfreq_dir: Option<PathBuf>,
     ina3221_dirs: Vec<PathBuf>,
     pwmfan_dir: Option<PathBuf>,
     pwm_tach_dir: Option<PathBuf>,
+    thermal_zones: Vec<CachedThermalZone>,
     power_mode: Option<String>,
     has_nvidia_smi: bool,
 }
@@ -18,6 +25,7 @@ impl HardwareCollector {
         let tegra_gpu_load = find_tegra_gpu_load();
         let tegra_devfreq_dir = find_tegra_devfreq();
         let (ina3221_dirs, pwmfan_dir, pwm_tach_dir) = scan_hwmon_devices();
+        let thermal_zones = scan_thermal_zones();
         let power_mode = if tegra_gpu_load.is_some() {
             query_nvpmodel()
         } else {
@@ -36,6 +44,7 @@ impl HardwareCollector {
             ina3221_dirs,
             pwmfan_dir,
             pwm_tach_dir,
+            thermal_zones,
             power_mode,
             has_nvidia_smi,
         }
@@ -112,22 +121,11 @@ impl HardwareCollector {
     }
 
     pub fn collect_thermals(&self) -> Vec<ThermalSensor> {
-        let mut sensors = Vec::new();
-        let Ok(entries) = fs::read_dir("/sys/class/thermal") else {
-            return sensors;
-        };
+        let mut sensors = Vec::with_capacity(self.thermal_zones.len());
 
-        for entry in entries.flatten() {
-            let path = entry.path();
-            let fname = entry.file_name().to_string_lossy().to_string();
-            if !fname.starts_with("thermal_zone") {
-                continue;
-            }
-            let Ok(name_raw) = fs::read_to_string(path.join("type")) else {
-                continue;
-            };
+        for zone in &self.thermal_zones {
             // Some Jetson zones (e.g. cv0/1/2) return EAGAIN or empty when power-gated; skip cleanly.
-            let Ok(temp_raw) = fs::read_to_string(path.join("temp")) else {
+            let Ok(temp_raw) = fs::read_to_string(&zone.temp_path) else {
                 continue;
             };
             let Ok(millic) = temp_raw.trim().parse::<i64>() else {
@@ -136,15 +134,13 @@ impl HardwareCollector {
             if millic <= -100_000 || millic > 200_000 {
                 continue;
             }
-            let critical_c = read_critical_trip(&path);
             sensors.push(ThermalSensor {
-                name: name_raw.trim().to_string(),
+                name: zone.name.clone(),
                 temp_c: (millic as f64) / 1000.0,
-                critical_c,
+                critical_c: zone.critical_c,
             });
         }
 
-        sensors.sort_by_key(|a| a.name.clone());
         sensors
     }
 
@@ -257,6 +253,37 @@ fn scan_hwmon_devices() -> (Vec<PathBuf>, Option<PathBuf>, Option<PathBuf>) {
     }
     ina3221.sort();
     (ina3221, pwmfan, pwm_tach)
+}
+
+fn scan_thermal_zones() -> Vec<CachedThermalZone> {
+    let mut zones = Vec::new();
+    let Ok(entries) = fs::read_dir("/sys/class/thermal") else {
+        return zones;
+    };
+
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let fname = entry.file_name();
+        let Some(fname_str) = fname.to_str() else {
+            continue;
+        };
+        if !fname_str.starts_with("thermal_zone") {
+            continue;
+        }
+        let Ok(name_raw) = fs::read_to_string(path.join("type")) else {
+            continue;
+        };
+        let temp_path = path.join("temp");
+        let critical_c = read_critical_trip(&path);
+        zones.push(CachedThermalZone {
+            temp_path,
+            name: name_raw.trim().to_string(),
+            critical_c,
+        });
+    }
+
+    zones.sort_by(|a, b| a.name.cmp(&b.name));
+    zones
 }
 
 fn read_critical_trip(zone_dir: &Path) -> Option<f64> {
