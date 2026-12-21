@@ -28,6 +28,9 @@
   th { text-align: left; color: var(--muted); border-bottom: 1px solid var(--border); padding: 4px 6px; font-weight: 600; }
   td { padding: 4px 6px; border-bottom: 1px solid #1d2133; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 240px; }
   .ok { color: var(--ok); } .warn { color: var(--warn); } .crit { color: var(--crit); } .vram { color: var(--vram); }
+  .diag { display: flex; align-items: center; gap: 10px; padding: 8px 12px; background: var(--card); border: 1px solid var(--border); border-radius: 10px; margin-bottom: 12px; font-size: 12px; }
+  .diag-pill { padding: 2px 8px; border-radius: 6px; font-weight: 700; color: #0f111a; background: var(--ok); }
+  .diag-pill.warn { background: var(--warn); } .diag-pill.crit { background: var(--crit); }
 </style>
 </head>
 <body>
@@ -35,6 +38,10 @@
   <div><span class="brand">◈ DEVTOP</span> <span id="host-info" class="muted">connecting...</span></div>
   <div><span id="live-badge" class="badge">● LIVE</span> <span id="ts" class="muted"></span></div>
 </header>
+<div class="diag">
+  <span id="diag-pill" class="diag-pill">OK</span>
+  <span id="diag-msg" class="muted">Analyzing telemetry...</span>
+</div>
 <div class="grid">
   <div class="card">
     <h2><span>CPU &amp; Memory</span><span id="cpu-pct" class="ok">-</span></h2>
@@ -68,6 +75,7 @@
 
   <div class="card">
     <h2><span>Storage &amp; Network</span><span id="net-io" class="muted">-</span></h2>
+    <div class="kv"><span class="muted">PSI (io/mem/cpu) · D-state</span><span id="psi-text">-</span></div>
     <table><thead><tr><th>Mount</th><th>Use%</th><th>Used / Total</th></tr></thead><tbody id="disk-body"></tbody></table>
   </div>
 
@@ -155,7 +163,39 @@ async function poll() {
     ]));
 
     const n0 = (d.network||[])[0];
-    document.getElementById('net-io').textContent = n0 ? `${n0.interface}: ↓${n0.rx_mb_s.toFixed(2)} ↑${n0.tx_mb_s.toFixed(2)} MB/s` : '';
+    document.getElementById('net-io').textContent = n0 ? `${n0.interface}: RX ${n0.rx_mb_s.toFixed(2)} TX ${n0.tx_mb_s.toFixed(2)} MB/s` : '';
+    const psi = d.psi || { io: { some_avg10: 0 }, memory: { some_avg10: 0 }, cpu: { some_avg10: 0 } };
+    const dCnt = d.d_state_count || 0;
+    const dNames = (d.d_state_names || []).join(', ');
+    const psiEl = document.getElementById('psi-text');
+    psiEl.textContent = `io ${(psi.io.some_avg10||0).toFixed(0)}% · mem ${(psi.memory.some_avg10||0).toFixed(0)}% · cpu ${(psi.cpu.some_avg10||0).toFixed(0)}% · D:${dCnt}`;
+    psiEl.className = (psi.io.some_avg10 >= 40 || dCnt >= 5) ? 'crit' : (psi.io.some_avg10 >= 20 || dCnt >= 3) ? 'warn' : 'ok';
+
+    const cached = d.memory.cached_bytes || 0;
+    const lowCache = d.memory.total_bytes >= 16 * 1024**3 && cached < 4 * 1024**3;
+    const olRunning = (d.ollama && d.ollama.running) ? d.ollama.running : [];
+    const fullDisk = (d.disks || []).find(x => x.used_pct >= 85);
+    const pill = document.getElementById('diag-pill');
+    const dmsg = document.getElementById('diag-msg');
+    if (psi.io.some_avg10 >= 20 || dCnt >= 3) {
+      pill.textContent = 'DIAG'; pill.className = 'diag-pill ' + ((psi.io.some_avg10 >= 40 || dCnt >= 5) ? 'crit' : 'warn');
+      dmsg.textContent = `I/O stall: IO-PSI ${psi.io.some_avg10.toFixed(0)}%, D:${dCnt}${dNames ? ' (' + dNames + ')' : ''}${lowCache && olRunning.length ? ' · low Page Cache, consider unloading Ollama models' : ''}`;
+    } else if (psi.memory.some_avg10 >= 10 || memPct >= 88) {
+      pill.textContent = 'DIAG'; pill.className = 'diag-pill crit';
+      dmsg.textContent = `Memory pressure: used ${memPct.toFixed(0)}%, MEM-PSI ${psi.memory.some_avg10.toFixed(0)}%`;
+    } else if (lowCache && olRunning.length) {
+      pill.textContent = 'HINT'; pill.className = 'diag-pill warn';
+      dmsg.textContent = `Page Cache low (${fmtB(cached)}) with ${olRunning.length} Ollama model(s) loaded (${fmtB(d.ollama.total_vram_bytes||0)})`;
+    } else if (fullDisk) {
+      pill.textContent = 'HINT'; pill.className = 'diag-pill warn';
+      dmsg.textContent = `Disk ${fullDisk.mount_point} is ${fullDisk.used_pct.toFixed(0)}% full (${fmtB(fullDisk.available_bytes)} free)`;
+    } else if (d.inotify_max_watches > 0 && d.inotify_max_watches <= 65536) {
+      pill.textContent = 'HINT'; pill.className = 'diag-pill warn';
+      dmsg.textContent = `inotify max_user_watches=${d.inotify_max_watches} (default low limit; IDE watchers may warn)`;
+    } else {
+      pill.textContent = 'OK'; pill.className = 'diag-pill';
+      dmsg.textContent = `Healthy · IO-PSI ${(psi.io.some_avg10||0).toFixed(0)}% · D:${dCnt} · Cache ${fmtB(cached)} · Avail ${fmtB(d.memory.available_bytes||0)}`;
+    }
     fillTable(document.getElementById('disk-body'), (d.disks||[]).map(x => [
       [x.mount_point, ''], [`${x.used_pct.toFixed(1)}%`, x.used_pct >= 90 ? 'crit' : x.used_pct >= 75 ? 'warn' : 'ok'],
       [`${fmtB(x.used_bytes)} / ${fmtB(x.total_bytes)}`, 'muted']

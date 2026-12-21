@@ -369,6 +369,15 @@ fn draw_diagnosis_bar(f: &mut Frame, area: Rect, app: &AppState, pal: &Palette) 
             pal.crit,
             format!("High thermal {max_temp:.0}°C · check fan speed / active workload"),
         )
+    } else if snap.inotify_max_watches > 0 && snap.inotify_max_watches <= 65_536 {
+        (
+            " HINT ",
+            pal.warn,
+            format!(
+                "inotify max_user_watches={} (default low limit; IDE watchers may warn)",
+                snap.inotify_max_watches
+            ),
+        )
     } else {
         (
             " OK ",
@@ -1372,14 +1381,25 @@ fn draw_ports_bloat_tab(f: &mut Frame, area: Rect, app: &AppState, pal: &Palette
         .split(area);
 
     // Left: Listening Ports
-    let p_header = Row::new(vec!["Port", "Proto", "Bind", "PID", "Process"])
+    let ports = &app.snapshot.listening_ports;
+    let sel = app.selected.min(ports.len().saturating_sub(1));
+    let p_header = Row::new(vec![" ", "Port", "Proto", "Bind", "PID", "Process"])
         .style(Style::default().fg(pal.accent).add_modifier(Modifier::BOLD));
-    let p_rows: Vec<Row> = app
-        .snapshot
-        .listening_ports
+    let p_rows: Vec<Row> = ports
         .iter()
-        .map(|lp| {
+        .enumerate()
+        .map(|(idx, lp)| {
+            let is_sel = idx == sel;
+            let style = if is_sel {
+                Style::default()
+                    .bg(pal.highlight_bg)
+                    .fg(pal.text)
+                    .add_modifier(Modifier::BOLD)
+            } else {
+                Style::default().fg(pal.text)
+            };
             Row::new(vec![
+                Cell::from(if is_sel { "▸" } else { " " }).style(Style::default().fg(pal.accent)),
                 Cell::from(lp.port.to_string())
                     .style(Style::default().fg(pal.ok).add_modifier(Modifier::BOLD)),
                 Cell::from(lp.proto.clone()).style(Style::default().fg(pal.muted)),
@@ -1387,11 +1407,13 @@ fn draw_ports_bloat_tab(f: &mut Frame, area: Rect, app: &AppState, pal: &Palette
                 Cell::from(lp.pid.map(|p| p.to_string()).unwrap_or_else(|| "-".into())),
                 Cell::from(lp.process_name.clone()).style(Style::default().fg(pal.text)),
             ])
+            .style(style)
         })
         .collect();
     let p_table = Table::new(
         p_rows,
         [
+            Constraint::Length(2),
             Constraint::Length(7),
             Constraint::Length(6),
             Constraint::Length(10),
@@ -1401,7 +1423,7 @@ fn draw_ports_bloat_tab(f: &mut Frame, area: Rect, app: &AppState, pal: &Palette
     )
     .header(p_header)
     .block(card(
-        format!(" Listening Ports ({}) ", app.snapshot.listening_ports.len()),
+        format!(" Listening Ports ({}) │ [x] Kill PID ", ports.len()),
         pal.accent,
     ));
     f.render_widget(p_table, cols[0]);
@@ -1463,6 +1485,13 @@ fn draw_help_modal(f: &mut Frame, area: Rect, pal: &Palette) {
             Span::styled("  u (in AI/LLM tab)   ", Style::default().fg(pal.accent)),
             Span::styled(
                 "Unload selected running Ollama model (keep_alive=0)",
+                Style::default().fg(pal.text),
+            ),
+        ]),
+        Line::from(vec![
+            Span::styled("  x (in Ports/Bloat)  ", Style::default().fg(pal.accent)),
+            Span::styled(
+                "Send SIGTERM to selected listening port PID",
                 Style::default().fg(pal.text),
             ),
         ]),

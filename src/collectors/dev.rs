@@ -186,6 +186,19 @@ fn parse_psi_content(content: &str) -> PsiMetric {
     m
 }
 
+/// Reads Linux inotify user watch and instance limits from /proc/sys/fs/inotify/.
+pub fn read_inotify_limits() -> (u64, u64) {
+    let watches = fs::read_to_string("/proc/sys/fs/inotify/max_user_watches")
+        .ok()
+        .and_then(|s| s.trim().parse::<u64>().ok())
+        .unwrap_or(0);
+    let instances = fs::read_to_string("/proc/sys/fs/inotify/max_user_instances")
+        .ok()
+        .and_then(|s| s.trim().parse::<u64>().ok())
+        .unwrap_or(0);
+    (watches, instances)
+}
+
 /// Reads total OOM kill count from /proc/vmstat.
 pub fn collect_oom_kills() -> u64 {
     let Ok(content) = fs::read_to_string("/proc/vmstat") else {

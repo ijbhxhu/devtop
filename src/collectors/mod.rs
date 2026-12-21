@@ -224,6 +224,7 @@ impl TelemetryEngine {
         let disk_io = self.disk.collect_io();
         let network = self.net.collect();
         let oom_kills = dev::collect_oom_kills();
+        let (inotify_max_watches, inotify_max_instances) = dev::read_inotify_limits();
         let psi = dev::collect_psi();
         let (processes, process_groups) = self.process.collect();
         let d_state_count = processes.iter().filter(|p| p.state == "D").count();
@@ -271,6 +272,8 @@ impl TelemetryEngine {
             oom_kills,
             d_state_count,
             d_state_names,
+            inotify_max_watches,
+            inotify_max_instances,
             psi,
             docker_containers,
             processes,

@@ -271,6 +271,48 @@ pub fn run_tui(mut engine: TelemetryEngine, interval_ms: u64) -> io::Result<()> 
                             ));
                         }
                     }
+                    KeyCode::Char('x') if app.tab == Tab::PortsBloat => {
+                        let ports = &app.snapshot.listening_ports;
+                        if !ports.is_empty() {
+                            let idx = app.selected.min(ports.len() - 1);
+                            let lp = &ports[idx];
+                            match lp.pid {
+                                Some(pid) if pid > 1 && pid as u32 != std::process::id() => {
+                                    let rc = unsafe { libc::kill(pid, libc::SIGTERM) };
+                                    if rc == 0 {
+                                        app.status_msg = Some((
+                                            format!(
+                                                "Sent SIGTERM to PID {pid} ({}, :{})",
+                                                lp.process_name, lp.port
+                                            ),
+                                            Instant::now(),
+                                        ));
+                                        engine.force_refresh_slow();
+                                    } else {
+                                        app.status_msg = Some((
+                                            format!(
+                                                "Cannot signal PID {pid} (:{}) - check permissions",
+                                                lp.port
+                                            ),
+                                            Instant::now(),
+                                        ));
+                                    }
+                                }
+                                Some(pid) => {
+                                    app.status_msg = Some((
+                                        format!("Refusing to kill protected PID {pid}"),
+                                        Instant::now(),
+                                    ));
+                                }
+                                None => {
+                                    app.status_msg = Some((
+                                        format!("Port :{} has no readable PID (try sudo)", lp.port),
+                                        Instant::now(),
+                                    ));
+                                }
+                            }
+                        }
+                    }
                     KeyCode::Tab | KeyCode::Right | KeyCode::Char('l') => {
                         app.tab = app.tab.next();
                         app.selected = 0;

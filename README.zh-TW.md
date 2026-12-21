@@ -20,7 +20,22 @@
 - **Docker 容器即時監控**：若本機可存取 `docker`，自動顯示運行中容器的 CPU%、記憶體與 Port 映射。
 - **低開銷採集架構**：快取靜態主機資訊、溫區 `trip_point` 門檻與行程 `cmdline`/分組結果（以 `starttime` 驗證避免 PID 重用誤判）；`/proc` 解析避免多餘 `Vec` 配置，並調優背景輪詢間隔（Listening Port `8s`、Docker `15s` 且無運行中容器時跳過 `docker stats`、worker 休眠 `500ms`），大幅降低常駐 CPU 與系統呼叫負荷。
 
-## 編譯與執行
+## 安裝與執行
+
+### 下載預編譯執行檔（Linux x86_64 / ARM64 Jetson）
+
+```bash
+ARCH=$(uname -m)
+case "$ARCH" in
+  x86_64)  TARGET="x86_64-unknown-linux-gnu" ;;
+  aarch64) TARGET="aarch64-unknown-linux-gnu" ;;
+esac
+VER=$(curl -fsSL https://api.github.com/repos/ijbhxhu/devtop/releases/latest | grep -oE '"tag_name":\s*"[^"]+"' | head -n1 | cut -d'"' -f4)
+curl -fsSL "https://github.com/ijbhxhu/devtop/releases/download/${VER}/devtop-${VER}-${TARGET}.tar.gz" | tar -xz -C /usr/local/bin
+devtop
+```
+
+### 從原始碼編譯
 
 ```bash
 cargo build --release
@@ -49,6 +64,7 @@ devtop --no-ai         # 停用 AI Coding 用量掃描
 - `s`：切換排序依據（`CPU%` / `Memory`）
 - `d`：觸發非同步磁碟空間黑洞掃描（Disk Bloat Radar）
 - `u`：在 `AI/LLM` 分頁卸載選取的運行中 Ollama 模型（`keep_alive=0`）
+- `x`：在 `Ports/Bloat` 分頁對選取的 Listening Port 行程送出 `SIGTERM` 釋放 Port
 - `t`：切換主題（`TokyoNight` / `NVIDIA` / `Catppuccin` / `Nord`，自動記憶於 `~/.config/devtop/config.json`）
 - `p` 或 `空白鍵`：暫停 / 恢復畫面更新
 - `r`：強制背景重新整理 Ollama 與 AI 用量

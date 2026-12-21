@@ -20,7 +20,22 @@ Built as a modern, crash-proof alternative to `jtop`, `devtop` brings together h
 - **Docker Container Visibility**: Automatically detects running Docker containers with CPU/memory stats and ports when `docker` is accessible.
 - **Low-Overhead Telemetry**: Caches static host metadata, thermal zone trip points, and per-PID `cmdline`/group classifications (keyed by process `starttime` to stay safe across PID reuse), uses allocation-free `/proc` parsing, and polls heavy background sources at tuned intervals (ports `8s`, Docker `15s`, skipping `docker stats` when idle, worker wake `500ms`).
 
-## Build & Run
+## Install & Run
+
+### Prebuilt Binary (Linux x86_64 / ARM64 Jetson)
+
+```bash
+ARCH=$(uname -m)
+case "$ARCH" in
+  x86_64)  TARGET="x86_64-unknown-linux-gnu" ;;
+  aarch64) TARGET="aarch64-unknown-linux-gnu" ;;
+esac
+VER=$(curl -fsSL https://api.github.com/repos/ijbhxhu/devtop/releases/latest | grep -oE '"tag_name":\s*"[^"]+"' | head -n1 | cut -d'"' -f4)
+curl -fsSL "https://github.com/ijbhxhu/devtop/releases/download/${VER}/devtop-${VER}-${TARGET}.tar.gz" | tar -xz -C /usr/local/bin
+devtop
+```
+
+### Build from Source
 
 ```bash
 cargo build --release
@@ -49,6 +64,7 @@ devtop --no-ai         # Skip AI coding usage scanning
 - `s`: Toggle sort order (`CPU%` vs `Memory`)
 - `d`: Trigger async Disk Bloat Radar scan
 - `u`: Unload selected running Ollama model in the `AI/LLM` tab (`keep_alive=0`)
+- `x`: Send `SIGTERM` to the selected listening port PID in the `Ports/Bloat` tab
 - `t`: Cycle theme (`TokyoNight` / `NVIDIA` / `Catppuccin` / `Nord`, persisted to `~/.config/devtop/config.json`)
 - `p` or `Space`: Pause / Resume updates
 - `r`: Force refresh Ollama & AI usage

@@ -19,6 +19,8 @@ pub struct Snapshot {
     pub oom_kills: u64,
     pub d_state_count: usize,
     pub d_state_names: Vec<String>,
+    pub inotify_max_watches: u64,
+    pub inotify_max_instances: u64,
     pub psi: PsiInfo,
     pub docker_containers: Vec<DockerContainer>,
     pub processes: Vec<ProcessInfo>,
